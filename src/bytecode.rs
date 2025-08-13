@@ -1,5 +1,6 @@
 use derive_more::Display;
 use num_derive::{FromPrimitive, ToPrimitive};
+use miette::SourceSpan;
 
 #[derive(Debug, Clone, Copy, FromPrimitive, ToPrimitive, Display)]
 #[repr(u8)]
@@ -19,12 +20,17 @@ pub enum Opcode {
     DefineGlobal16,
     GetGlobal16,
     Jump,
-    // #[display("null")]
-    // Null,
+    JumpIfFalse,
+    Equal,
+    NotEqual,
+    Less,
+    Greater,
+    Geq,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Display)]
 pub enum Value {
+    #[display("<null>")]
     Null,
     Number(f64),
     String(String),
@@ -48,27 +54,14 @@ impl Chunk {
         self.code.push(byte);
     }
 
-    // Now returns a usize, which can't overflow on modern machines
     pub fn add_constant(&mut self, value: Value) -> usize {
         self.constants.push(value);
         self.constants.len() - 1
     }
 
-    // A helper for writing 2-byte values
     pub fn write_u16(&mut self, value: u16) {
-        self.write_byte((value >> 8) as u8); // High byte
-        self.write_byte(value as u8); // Low byte
+        self.write_byte((value >> 8) as u8);
+        self.write_byte(value as u8);
     }
 }
 
-use std::fmt;
-
-impl fmt::Display for Value {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Value::Number(n) => write!(f, "{}", n),
-            Value::String(s) => write!(f, "{}", s),
-            Value::Null => write!(f, "<null>"),
-        }
-    }
-}

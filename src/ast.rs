@@ -7,30 +7,13 @@ pub struct Program {
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct LoopStatement {
-    // The statement to be executed repeatedly.
     pub body: Vec<Statement>,
     pub span: SourceSpan,
 }
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct ReturnStatement {
-    // The value to return. optional.
     pub value: Option<Expression>,
-    pub span: SourceSpan,
-}
-
-/// [Statement]s are (an action to be performed) rather than an [Expression] (something that evaluates to a value).
-#[derive(Debug, PartialEq, Clone)]
-pub enum Statement {
-    Let(LetStatement),
-    Expression(Expression),
-    Loop(LoopStatement),
-    Return(ReturnStatement),
-}
-
-#[derive(Debug, PartialEq, Clone)]
-pub struct LogStatement {
-    pub expression: Expression,
     pub span: SourceSpan,
 }
 
@@ -41,29 +24,67 @@ pub struct LetStatement {
     pub span: SourceSpan,
 }
 
-// This is the new struct
 #[derive(Debug, PartialEq, Clone)]
-pub struct FunctionCallExpression {
-    /// The expression being called. Often an Identifier, but could be another call.
-    pub callee: Box<Expression>,
-    /// The list of arguments passed to the call.
-    pub arguments: Vec<Expression>,
-    /// The source span for error reporting, from the callee to the closing ')'.
+pub struct AssignmentStatement {
+    pub name: Identifier,
+    pub operator: AssignmentOperator,
+    pub value: Expression,
     pub span: SourceSpan,
 }
 
 #[derive(Debug, PartialEq, Clone)]
-pub enum Expression {
-    Binary(BinaryExpression),
-    Identifier(Identifier),
-    NumberLiteral(NumberLiteral),
-    StringLiteral(StringLiteral),
-    FunctionCall(FunctionCallExpression),
+pub enum AssignmentOperator {
+    Assign,     // =
+    PlusAssign, // +=
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct IfStatement {
+    pub condition: Expression,
+    pub then_branch: Vec<Statement>,
+    pub else_branch: Option<Vec<Statement>>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct LogStatement {
+    pub expression: Expression,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub enum Statement {
+    Let(LetStatement),
+    Expression(Expression),
+    Loop(LoopStatement),
+    Return(ReturnStatement),
+    Assignment(AssignmentStatement),
+    If(IfStatement),
+    Log(LogStatement),
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct Identifier {
+    pub name: String,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct NumberLiteral {
+    pub value: i64,
+    pub span: SourceSpan,
 }
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct StringLiteral {
     pub value: String,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct FunctionCallExpression {
+    pub callee: Box<Expression>,
+    pub arguments: Vec<Expression>,
     pub span: SourceSpan,
 }
 
@@ -82,16 +103,27 @@ pub enum BinaryOperator {
     BangEq,
     Lt,
     Gt,
+    Geq
 }
 
 #[derive(Debug, PartialEq, Clone)]
-pub struct Identifier {
-    pub name: String,
-    pub span: SourceSpan,
+pub enum Expression {
+    Binary(BinaryExpression),
+    Identifier(Identifier),
+    NumberLiteral(NumberLiteral),
+    StringLiteral(StringLiteral),
+    FunctionCall(FunctionCallExpression),
 }
 
-#[derive(Debug, PartialEq, Clone)]
-pub struct NumberLiteral {
-    pub value: i64,
-    pub span: SourceSpan,
+impl Expression {
+    pub fn span(&self) -> SourceSpan {
+        match self {
+            Expression::Binary(b) => b.span,
+            Expression::Identifier(id) => id.span,
+            Expression::NumberLiteral(n) => n.span,
+            Expression::StringLiteral(s) => s.span,
+            Expression::FunctionCall(fc) => fc.span,
+        }
+    }
 }
+

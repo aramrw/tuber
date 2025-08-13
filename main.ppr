@@ -1,4 +1,11 @@
+log x = 0;
+
 loop {
-	log("hello, from paper");
-	->;
+	if x >= 10 {
+		->;
+	}
+	x = x + 1;
 }
+
+log(x);
+

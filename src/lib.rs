@@ -10,72 +10,11 @@ mod vm;
 
 pub use crate::bytecode::{Chunk, Opcode, Value};
 pub use crate::compiler::Compiler;
+use crate::parser::PaperToken;
 pub use crate::vm::VM;
 
 pub use crate::ast::Program;
 pub use crate::parser::{PaperParser, ParserError};
-
-/// Tokens reserved for the compiler
-#[derive(Logos, Debug, PartialEq, Clone)]
-#[logos(skip r"[ \t\n\f\r]+")]
-
-pub enum PaperToken {
-    /// Defines something new
-    #[token("let")]
-    Let,
-
-    #[token("=")]
-    Assign,
-
-    #[token("+")]
-    Plus,
-
-    #[token("==")]
-    EqEq,
-
-    #[token("!=")]
-    BangEq,
-
-    #[token("<")]
-    Lt,
-
-    #[token(">")]
-    Gt,
-
-    #[token(";")]
-    Semicolon,
-
-    #[token("(")]
-    LeftParenthesis,
-
-    #[token(")")]
-    RightParenthesis,
-
-    #[token(",")]
-    Comma,
-
-    #[regex("[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
-    Ident(String),
-
-    #[regex("[0-9]+", |lex| lex.slice().parse().ok())]
-    Number(i64),
-
-    #[regex(r#""([^"]*)""#, |lex| lex.slice()[1..lex.slice().len() - 1].to_string())]
-    String(String),
-
-    #[token("loop")]
-    Loop,
-
-    /// added because of loop
-    #[token("{")]
-    LeftBrace,
-    #[token("}")]
-    RightBrace,
-
-    // return statements
-    #[token("->")]
-    Return,
-}
 
 #[derive(Error, Debug, Diagnostic)]
 #[error("Lexing error")]

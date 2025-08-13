@@ -1,78 +1,148 @@
-use crate::ast::{Expression, Identifier, Program, Statement};
+use crate::ast::*;
 use crate::bytecode::{Chunk, Opcode, Value};
 
 pub struct Compiler {
-    chunk: Chunk,
+    pub chunk: Chunk,
 }
 
 impl Compiler {
     pub fn new() -> Self {
-        Compiler {
+        Self {
             chunk: Chunk::new(),
         }
     }
 
     pub fn compile(mut self, program: Program) -> Result<Chunk, String> {
-        for statement in program.statements {
-            self.compile_statement(statement)?;
+        for stmt in program.statements {
+            self.compile_statement(stmt)?;
         }
+        // ensure a final return
         self.chunk.write_byte(Opcode::Return as u8);
         Ok(self.chunk)
     }
 
     fn compile_statement(&mut self, statement: Statement) -> Result<(), String> {
         match statement {
-            Statement::Return(return_stmt) => {
-                if let Some(value) = return_stmt.value {
-                    // This part stays the same: compile the return value.
-                    self.compile_expression(value)?;
-                } else {
-                    // This is the new logic for a bare `return;`
-                    // 1. Add a `Value::Null` to the constant pool.
-                    let constant_index = self.chunk.add_constant(Value::Null);
-                    // 2. Emit an instruction to load that constant.
-                    //    (We assume the index will be small for now)
-                    self.chunk.write_byte(Opcode::Constant as u8);
-                    self.chunk.write_byte(constant_index as u8);
-                }
-
-                // Finally, emit the actual return instruction.
-                self.chunk.write_byte(Opcode::Return as u8);
-            }
-            Statement::Expression(expr) => {
-                self.compile_expression(expr)?;
-                // For now, we just pTest the result of the expression if it's not assigned
-                // Later, we'll handle assignments prTesterly
-                // self.chunk.write_byte(Opcode::P as u8);
-            }
-            Statement::Let(let_stmt) => {
-                self.compile_expression(let_stmt.value)?;
-                let name_constant_index =
-                    self.chunk.add_constant(Value::String(let_stmt.name.name));
-
-                if name_constant_index > 255 {
+            Statement::Let(ls) => {
+                self.compile_expression(ls.value)?;
+                let idx = self.chunk.add_constant(Value::String(ls.name.name));
+                if idx > 255 {
                     self.chunk.write_byte(Opcode::DefineGlobal16 as u8);
-                    self.chunk.write_u16(name_constant_index as u16);
+                    self.chunk.write_u16(idx as u16);
                 } else {
                     self.chunk.write_byte(Opcode::DefineGlobal as u8);
-                    self.chunk.write_byte(name_constant_index as u8);
+                    self.chunk.write_byte(idx as u8);
                 }
             }
-            Statement::Loop(loop_stmt) => {
-                // 1. Before compiling the body, record the current position in the bytecode.
-                //    This is the address we'll jump back to.
-                let loop_start = self.chunk.code.len();
 
-                for statement in loop_stmt.body {
-                    self.compile_statement(statement)?;
+            Statement::Assignment(assign) => {
+                match assign.operator {
+                    AssignmentOperator::Assign => {
+                        self.compile_expression(assign.value)?;
+                        let name_idx = self.chunk.add_constant(Value::String(assign.name.name));
+                        if name_idx > 255 {
+                            self.chunk.write_byte(Opcode::SetGlobal as u8);
+                            self.chunk.write_u16(name_idx as u16);
+                        } else {
+                            self.chunk.write_byte(Opcode::SetGlobal as u8);
+                            self.chunk.write_byte(name_idx as u8);
+                        }
+                    }
+                    AssignmentOperator::PlusAssign => {
+                        // compile current value (get global)
+                        let ident_expr = Expression::Identifier(assign.name.clone());
+                        self.compile_expression(ident_expr)?;
+                        // compile rhs
+                        self.compile_expression(assign.value)?;
+                        // add
+                        self.chunk.write_byte(Opcode::Add as u8);
+                        // store
+                        let name_idx = self.chunk.add_constant(Value::String(assign.name.name));
+                        if name_idx > 255 {
+                            self.chunk.write_byte(Opcode::SetGlobal as u8);
+                            self.chunk.write_u16(name_idx as u16);
+                        } else {
+                            self.chunk.write_byte(Opcode::SetGlobal as u8);
+                            self.chunk.write_byte(name_idx as u8);
+                        }
+                    }
+                }
+            }
+
+            Statement::If(if_stmt) => {
+                // compile condition (push condition)
+                self.compile_expression(if_stmt.condition)?;
+                // emit JumpIfFalse placeholder
+                self.chunk.write_byte(Opcode::JumpIfFalse as u8);
+                // placeholder pos is where two bytes for address start
+                let placeholder_pos = self.chunk.code.len();
+                self.chunk.write_u16(0);
+
+                // compile then branch
+                for s in if_stmt.then_branch {
+                    self.compile_statement(s)?;
                 }
 
-                // 3. Emit the jump instruction.
-                self.chunk.write_byte(Opcode::Jump as u8);
+                if let Some(else_branch) = if_stmt.else_branch {
+                    // after then, jump over else
+                    self.chunk.write_byte(Opcode::Jump as u8);
+                    let back_placeholder = self.chunk.code.len();
+                    self.chunk.write_u16(0);
 
-                // 4. Emit the 16-bit address of the loop's start as the operand for Jump.
-                //    We cast to u16, assuming a program's bytecode won't exceed 65,535 bytes.
-                self.chunk.write_u16(loop_start as u16);
+                    // patch first placeholder to else start
+                    let else_start = self.chunk.code.len() as u16;
+                    self.chunk.code[placeholder_pos] = (else_start >> 8) as u8;
+                    self.chunk.code[placeholder_pos + 1] = (else_start & 0xFF) as u8;
+
+                    // compile else
+                    for s in else_branch {
+                        self.compile_statement(s)?;
+                    }
+
+                    // patch back placeholder to after else
+                    let after_else = self.chunk.code.len() as u16;
+                    self.chunk.code[back_placeholder] = (after_else >> 8) as u8;
+                    self.chunk.code[back_placeholder + 1] = (after_else & 0xFF) as u8;
+                } else {
+                    // no else: patch JumpIfFalse to after then branch
+                    let after_then = self.chunk.code.len() as u16;
+                    self.chunk.code[placeholder_pos] = (after_then >> 8) as u8;
+                    self.chunk.code[placeholder_pos + 1] = (after_then & 0xFF) as u8;
+                }
+            }
+
+            Statement::Expression(expr) => {
+                self.compile_expression(expr)?;
+            }
+
+            Statement::Loop(loop_stmt) => {
+                let start = self.chunk.code.len();
+                for s in loop_stmt.body {
+                    self.compile_statement(s)?;
+                }
+                self.chunk.write_byte(Opcode::Jump as u8);
+                self.chunk.write_u16(start as u16);
+            }
+
+            Statement::Return(ret) => {
+                if let Some(v) = ret.value {
+                    self.compile_expression(v)?;
+                } else {
+                    let const_idx = self.chunk.add_constant(Value::Null);
+                    if const_idx > 255 {
+                        self.chunk.write_byte(Opcode::Constant16 as u8);
+                        self.chunk.write_u16(const_idx as u16);
+                    } else {
+                        self.chunk.write_byte(Opcode::Constant as u8);
+                        self.chunk.write_byte(const_idx as u8);
+                    }
+                }
+                self.chunk.write_byte(Opcode::Return as u8);
+            }
+
+            Statement::Log(log_stmt) => {
+                self.compile_expression(log_stmt.expression)?;
+                self.chunk.write_byte(Opcode::Log as u8);
             }
         }
         Ok(())
@@ -80,70 +150,64 @@ impl Compiler {
 
     fn compile_expression(&mut self, expression: Expression) -> Result<(), String> {
         match expression {
-            Expression::NumberLiteral(num) => {
-                let value = Value::Number(num.value as f64);
-                let constant_index = self.chunk.add_constant(value);
-
-                if constant_index > 255 {
-                    // Use the wide instruction for larger indices
+            Expression::NumberLiteral(n) => {
+                let idx = self.chunk.add_constant(Value::Number(n.value as f64));
+                if idx > 255 {
                     self.chunk.write_byte(Opcode::Constant16 as u8);
-                    self.chunk.write_u16(constant_index as u16);
+                    self.chunk.write_u16(idx as u16);
                 } else {
-                    // Use the compact instruction for smaller indices
                     self.chunk.write_byte(Opcode::Constant as u8);
-                    self.chunk.write_byte(constant_index as u8);
+                    self.chunk.write_byte(idx as u8);
                 }
             }
-            Expression::FunctionCall(call_expr) => {
-                // We're treating `log` as a special, "native" function for now.
-                // First, check if the thing being called is the `log` identifier.
-                if let Expression::Identifier(Identifier { name, .. }) = &*call_expr.callee {
+
+            Expression::StringLiteral(s) => {
+                let idx = self.chunk.add_constant(Value::String(s.value));
+                if idx > 255 {
+                    self.chunk.write_byte(Opcode::Constant16 as u8);
+                    self.chunk.write_u16(idx as u16);
+                } else {
+                    self.chunk.write_byte(Opcode::Constant as u8);
+                    self.chunk.write_byte(idx as u8);
+                }
+            }
+
+            Expression::Identifier(id) => {
+                let idx = self.chunk.add_constant(Value::String(id.name));
+                if idx > 255 {
+                    self.chunk.write_byte(Opcode::GetGlobal16 as u8);
+                    self.chunk.write_u16(idx as u16);
+                } else {
+                    self.chunk.write_byte(Opcode::GetGlobal as u8);
+                    self.chunk.write_byte(idx as u8);
+                }
+            }
+
+            Expression::FunctionCall(fc) => {
+                // only built-in `log` supported
+                if let Expression::Identifier(Identifier { name, .. }) = *fc.callee {
                     if name == "log" {
-                        // It's a call to log(). Check that it has exactly one argument.
-                        if call_expr.arguments.len() != 1 {
-                            return Err("log() expects exactly one argument.".to_string());
+                        if fc.arguments.len() != 1 {
+                            return Err("log() expects exactly one argument.".into());
                         }
-
-                        // Compile the single argument. This will leave its value on the stack.
-                        self.compile_expression(call_expr.arguments[0].clone())?;
-
-                        // Emit the `Log` opcode, which tells the VM to pop the value and print it.
+                        self.compile_expression(fc.arguments[0].clone())?;
                         self.chunk.write_byte(Opcode::Log as u8);
-
                         return Ok(());
                     }
                 }
+                return Err("Only built-in 'log' supported for now".into());
+            }
 
-                // If the function is not `log`, we don't know how to call it yet.
-                return Err("Can only call the built-in 'log' function for now.".to_string());
-            }
-            Expression::StringLiteral(s) => {
-                let constant_index = self.chunk.add_constant(Value::String(s.value));
-                self.chunk.write_byte(Opcode::Constant as u8);
-                self.chunk.write_byte(constant_index as u8);
-            }
-            Expression::Binary(bin_expr) => {
-                self.compile_expression(*bin_expr.left)?;
-                self.compile_expression(*bin_expr.right)?;
-                match bin_expr.operator {
-                    crate::ast::BinaryOperator::Plus => self.chunk.write_byte(Opcode::Add as u8),
-                    _ => {
-                        return Err(format!(
-                            "Unsupported binary Testerator: {:?}",
-                            bin_expr.operator
-                        ));
-                    }
-                }
-            }
-            Expression::Identifier(ident) => {
-                let name_constant_index = self.chunk.add_constant(Value::String(ident.name));
-
-                if name_constant_index > 255 {
-                    self.chunk.write_byte(Opcode::GetGlobal16 as u8);
-                    self.chunk.write_u16(name_constant_index as u16);
-                } else {
-                    self.chunk.write_byte(Opcode::GetGlobal as u8);
-                    self.chunk.write_byte(name_constant_index as u8);
+            Expression::Binary(b) => {
+                self.compile_expression(*b.left)?;
+                self.compile_expression(*b.right)?;
+                match b.operator {
+                    BinaryOperator::Geq => self.chunk.write_byte(Opcode::Geq as u8),
+                    BinaryOperator::Plus => self.chunk.write_byte(Opcode::Add as u8),
+                    BinaryOperator::EqEq => self.chunk.write_byte(Opcode::Equal as u8),
+                    BinaryOperator::BangEq => self.chunk.write_byte(Opcode::NotEqual as u8),
+                    BinaryOperator::Lt => self.chunk.write_byte(Opcode::Less as u8),
+                    BinaryOperator::Gt => self.chunk.write_byte(Opcode::Greater as u8),
                 }
             }
         }
