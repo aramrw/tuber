@@ -131,15 +131,22 @@ impl<'a> Compiler<'a> {
     }
 
     /// Finds a symbol by searching scopes from the inside out.
-    fn resolve_symbol(&self, name: &str) -> Option<(SymbolLocation, bool)> { // Returns (Location, is_mutable)
+    fn resolve_symbol(&self, name: &str) -> Option<(SymbolLocation, bool)> {
+        // Returns (Location, is_mutable)
         // Search locals first (backwards to find the innermost declaration).
-        if let Some((slot, local)) = self.locals.iter().enumerate().rev().find(|(_, l)| l.name == name) {
+        if let Some((slot, local)) = self
+            .locals
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, l)| l.name == name)
+        {
             return Some((SymbolLocation::Local(slot), local.mutable));
         }
 
         // If not found in locals, check globals.
         if let Some(is_mutable) = self.globals.get(name) {
-             return Some((SymbolLocation::Global, *is_mutable));
+            return Some((SymbolLocation::Global, *is_mutable));
         }
 
         None
@@ -153,7 +160,12 @@ impl<'a> Compiler<'a> {
                 if self.scope_depth > 0 {
                     // --- LOCAL VARIABLE ---
                     // Check if already declared in the *current* scope.
-                    if let Some(local) = self.locals.iter().rev().find(|l| l.depth == self.scope_depth && l.name == ls.name.name) {
+                    if let Some(local) = self
+                        .locals
+                        .iter()
+                        .rev()
+                        .find(|l| l.depth == self.scope_depth && l.name == ls.name.name)
+                    {
                         return Err(CompilerError::VariableAlreadyDeclared {
                             name: local.name.clone(),
                             span: ls.name.span,
@@ -170,7 +182,7 @@ impl<'a> Compiler<'a> {
                 } else {
                     // --- GLOBAL VARIABLE ---
                     let name = ls.name.name;
-                     if self.globals.contains_key(&name) {
+                    if self.globals.contains_key(&name) {
                         return Err(CompilerError::VariableAlreadyDeclared {
                             name: name.clone(),
                             span: ls.name.span,
@@ -188,12 +200,15 @@ impl<'a> Compiler<'a> {
                     }
                 }
             }
-             Statement::Assignment(assign) => {
-                let (location, is_mutable) = self.resolve_symbol(&assign.name.name).ok_or_else(|| CompilerError::UndefinedVariable {
-                    name: assign.name.name.clone(),
-                    span: assign.name.span,
-                    src: NamedSource::new(self.file_name, self.source.to_string()),
-                })?;
+            Statement::Assignment(assign) => {
+                let (location, is_mutable) =
+                    self.resolve_symbol(&assign.name.name).ok_or_else(|| {
+                        CompilerError::UndefinedVariable {
+                            name: assign.name.name.clone(),
+                            span: assign.name.span,
+                            src: NamedSource::new(self.file_name, self.source.to_string()),
+                        }
+                    })?;
 
                 if !is_mutable {
                     return Err(CompilerError::ImmutableVariable {
@@ -211,13 +226,25 @@ impl<'a> Compiler<'a> {
                         // Get current value
                         match location {
                             SymbolLocation::Local(slot) => {
-                                if slot > 255 { self.chunk.write_byte(Opcode::GetLocal16 as u8); self.chunk.write_u16(slot as u16); }
-                                else { self.chunk.write_byte(Opcode::GetLocal as u8); self.chunk.write_byte(slot as u8); }
+                                if slot > 255 {
+                                    self.chunk.write_byte(Opcode::GetLocal16 as u8);
+                                    self.chunk.write_u16(slot as u16);
+                                } else {
+                                    self.chunk.write_byte(Opcode::GetLocal as u8);
+                                    self.chunk.write_byte(slot as u8);
+                                }
                             }
                             SymbolLocation::Global => {
-                                let name_idx = self.chunk.add_constant(PrimitiveValue::String(assign.name.name.clone()));
-                                if name_idx > 255 { self.chunk.write_byte(Opcode::GetGlobal16 as u8); self.chunk.write_u16(name_idx as u16); }
-                                else { self.chunk.write_byte(Opcode::GetGlobal as u8); self.chunk.write_byte(name_idx as u8); }
+                                let name_idx = self
+                                    .chunk
+                                    .add_constant(PrimitiveValue::String(assign.name.name.clone()));
+                                if name_idx > 255 {
+                                    self.chunk.write_byte(Opcode::GetGlobal16 as u8);
+                                    self.chunk.write_u16(name_idx as u16);
+                                } else {
+                                    self.chunk.write_byte(Opcode::GetGlobal as u8);
+                                    self.chunk.write_byte(name_idx as u8);
+                                }
                             }
                         }
                         // Compile RHS value and add
@@ -229,17 +256,29 @@ impl<'a> Compiler<'a> {
                 // Set the final value
                 match location {
                     SymbolLocation::Local(slot) => {
-                        if slot > 255 { self.chunk.write_byte(Opcode::SetLocal16 as u8); self.chunk.write_u16(slot as u16); }
-                        else { self.chunk.write_byte(Opcode::SetLocal as u8); self.chunk.write_byte(slot as u8); }
+                        if slot > 255 {
+                            self.chunk.write_byte(Opcode::SetLocal16 as u8);
+                            self.chunk.write_u16(slot as u16);
+                        } else {
+                            self.chunk.write_byte(Opcode::SetLocal as u8);
+                            self.chunk.write_byte(slot as u8);
+                        }
                     }
                     SymbolLocation::Global => {
-                        let name_idx = self.chunk.add_constant(PrimitiveValue::String(assign.name.name));
-                        if name_idx > 255 { self.chunk.write_byte(Opcode::SetGlobal16 as u8); self.chunk.write_u16(name_idx as u16); }
-                        else { self.chunk.write_byte(Opcode::SetGlobal as u8); self.chunk.write_byte(name_idx as u8); }
+                        let name_idx = self
+                            .chunk
+                            .add_constant(PrimitiveValue::String(assign.name.name));
+                        if name_idx > 255 {
+                            self.chunk.write_byte(Opcode::SetGlobal16 as u8);
+                            self.chunk.write_u16(name_idx as u16);
+                        } else {
+                            self.chunk.write_byte(Opcode::SetGlobal as u8);
+                            self.chunk.write_byte(name_idx as u8);
+                        }
                     }
                 }
             }
-             Statement::If(if_stmt) => {
+            Statement::If(if_stmt) => {
                 self.compile_expression(if_stmt.condition)?;
                 self.chunk.write_byte(Opcode::JumpIfFalse as u8);
                 let then_jump = self.chunk.code.len();
@@ -269,19 +308,19 @@ impl<'a> Compiler<'a> {
                         self.compile_statement(s)?;
                     }
                     self.end_scope();
-                    
+
                     let after_else = self.chunk.code.len() as u16;
                     self.chunk.code[else_jump] = (after_else >> 8) as u8;
                     self.chunk.code[else_jump + 1] = (after_else & 0xFF) as u8;
                 }
             }
-             Statement::While(while_stmt) => {
+            Statement::While(while_stmt) => {
                 let loop_start = self.chunk.code.len();
                 self.compile_expression(while_stmt.condition)?;
                 self.chunk.write_byte(Opcode::JumpIfFalse as u8);
                 let exit_jump = self.chunk.code.len();
                 self.chunk.write_u16(0);
-                
+
                 // Compile body in a new scope
                 self.begin_scope();
                 self.break_points.push(Vec::new());
@@ -297,7 +336,7 @@ impl<'a> Compiler<'a> {
                 self.chunk.code[exit_jump] = (after_loop >> 8) as u8;
                 self.chunk.code[exit_jump + 1] = (after_loop & 0xFF) as u8;
 
-                 if let Some(points) = self.break_points.pop() {
+                if let Some(points) = self.break_points.pop() {
                     for point in points {
                         self.chunk.code[point] = (after_loop >> 8) as u8;
                         self.chunk.code[point + 1] = (after_loop & 0xFF) as u8;
@@ -306,7 +345,7 @@ impl<'a> Compiler<'a> {
             }
             Statement::Loop(loop_stmt) => {
                 let loop_start = self.chunk.code.len();
-                
+
                 self.begin_scope();
                 self.break_points.push(Vec::new());
                 for s in loop_stmt.body {
@@ -327,23 +366,34 @@ impl<'a> Compiler<'a> {
             }
 
             // Unchanged statements...
-            Statement::Expression(expr) => { self.compile_expression(expr)?; }
+            Statement::Expression(expr) => {
+                self.compile_expression(expr)?;
+            }
             Statement::Break(bs) => {
-                 if self.break_points.is_empty() { return Err(CompilerError::BreakOutsideLoop { span: bs.span, src: NamedSource::new(self.file_name, self.source.to_string()) }); }
+                if self.break_points.is_empty() {
+                    return Err(CompilerError::BreakOutsideLoop {
+                        span: bs.span,
+                        src: NamedSource::new(self.file_name, self.source.to_string()),
+                    });
+                }
                 self.chunk.write_byte(Opcode::Jump as u8);
                 let break_jump_location = self.chunk.code.len();
-                self.break_points.last_mut().unwrap().push(break_jump_location);
+                self.break_points
+                    .last_mut()
+                    .unwrap()
+                    .push(break_jump_location);
                 self.chunk.write_u16(0);
             }
             Statement::Return(ret) => {
-                if let Some(v) = ret.value { self.compile_expression(v)?; }
-                else { /* ... null constant logic ... */ }
+                if let Some(v) = ret.value {
+                    self.compile_expression(v)?;
+                } else { /* ... null constant logic ... */
+                }
                 self.chunk.write_byte(Opcode::Return as u8);
-            }
-            Statement::Log(log_stmt) => {
-                self.compile_expression(log_stmt.expression)?;
-                self.chunk.write_byte(Opcode::Log as u8);
-            }
+            } // Statement::Log(log_stmt) => {
+              //     self.compile_expression(log_stmt.expression)?;
+              //     self.chunk.write_byte(Opcode::Log as u8);
+              // }
         }
         Ok(())
     }
@@ -351,10 +401,12 @@ impl<'a> Compiler<'a> {
     fn compile_expression(&mut self, expression: Expression) -> miette::Result<(), CompilerError> {
         match expression {
             Expression::Identifier(id) => {
-                let (location, _) = self.resolve_symbol(&id.name).ok_or_else(|| CompilerError::UndefinedVariable {
-                    name: id.name.clone(),
-                    span: id.span,
-                    src: NamedSource::new(self.file_name, self.source.to_string()),
+                let (location, _) = self.resolve_symbol(&id.name).ok_or_else(|| {
+                    CompilerError::UndefinedVariable {
+                        name: id.name.clone(),
+                        span: id.span,
+                        src: NamedSource::new(self.file_name, self.source.to_string()),
+                    }
                 })?;
 
                 match location {
@@ -382,16 +434,30 @@ impl<'a> Compiler<'a> {
 
             // Most expressions are unchanged...
             Expression::NumberLiteral(n) => {
-                let idx = self.chunk.add_constant(PrimitiveValue::Number(n.value as f64));
-                if idx > 255 { self.chunk.write_byte(Opcode::Constant16 as u8); self.chunk.write_u16(idx as u16); }
-                else { self.chunk.write_byte(Opcode::Constant as u8); self.chunk.write_byte(idx as u8); }
+                let idx = self
+                    .chunk
+                    .add_constant(PrimitiveValue::Number(n.value as f64));
+                if idx > 255 {
+                    self.chunk.write_byte(Opcode::Constant16 as u8);
+                    self.chunk.write_u16(idx as u16);
+                } else {
+                    self.chunk.write_byte(Opcode::Constant as u8);
+                    self.chunk.write_byte(idx as u8);
+                }
             }
             Expression::StringLiteral(s) => {
                 let idx = self.chunk.add_constant(PrimitiveValue::String(s.value));
-                 if idx > 255 { self.chunk.write_byte(Opcode::Constant16 as u8); self.chunk.write_u16(idx as u16); }
-                else { self.chunk.write_byte(Opcode::Constant as u8); self.chunk.write_byte(idx as u8); }
+                if idx > 255 {
+                    self.chunk.write_byte(Opcode::Constant16 as u8);
+                    self.chunk.write_u16(idx as u16);
+                } else {
+                    self.chunk.write_byte(Opcode::Constant as u8);
+                    self.chunk.write_byte(idx as u8);
+                }
             }
-            Expression::Grouped(g) => { self.compile_expression(*g.expression)?; }
+            Expression::Grouped(g) => {
+                self.compile_expression(*g.expression)?;
+            }
             Expression::Binary(b) => {
                 self.compile_expression(*b.left)?;
                 self.compile_expression(*b.right)?;
@@ -402,7 +468,52 @@ impl<'a> Compiler<'a> {
                     _ => {}
                 }
             }
-            Expression::FunctionCall(fc) => { /* ... existing function call logic ... */ }
+            Expression::FunctionCall(fc) => {
+                // Check if the callee is the special 'log' identifier
+                if let Expression::Identifier(Identifier { ref name, .. }) = *fc.callee {
+                    if name == "log" {
+                        // NEW LOGIC: Compile all arguments for the log call
+                        if fc.arguments.is_empty() {
+                            // You might want an error for log() with no arguments
+                            // Or just print a newline. For now, let's require a format string.
+                            return Err(CompilerError::InvalidArgumentCount {
+                                name: name.clone(),
+                                expected: 1, // At least 1 for the format string
+                                got: 0,
+                                span: fc.span,
+                                src: NamedSource::new(self.file_name, self.source.to_string()),
+                            });
+                        }
+
+                        // Compile every argument expression from left to right.
+                        // They will end up on the stack in that order.
+                        for arg in &fc.arguments {
+                            self.compile_expression(arg.clone())?;
+                        }
+
+                        // Emit the Log opcode, followed by the number of arguments as a byte.
+                        self.chunk.write_byte(Opcode::Log as u8);
+                        self.chunk.write_byte(fc.arguments.len() as u8);
+
+                        return Ok(());
+                    }
+                }
+
+                // Fallback for all other function calls
+                if let Expression::Identifier(callee_ident) = *fc.callee {
+                    return Err(CompilerError::UnsupportedFunction {
+                        name: callee_ident.name,
+                        span: fc.span,
+                        src: NamedSource::new(self.file_name, self.source.to_string()),
+                    });
+                } else {
+                    return Err(CompilerError::UnsupportedFunction {
+                        name: "complex expression".to_string(),
+                        span: fc.span,
+                        src: NamedSource::new(self.file_name, self.source.to_string()),
+                    });
+                }
+            }
         }
         Ok(())
     }

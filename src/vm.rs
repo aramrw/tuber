@@ -46,12 +46,20 @@ impl VM {
                 }
                 Opcode::SetLocal => {
                     let slot = self.read_byte() as usize;
-                    let val = self.stack.last().ok_or("Stack underflow on SetLocal")?.clone();
+                    let val = self
+                        .stack
+                        .last()
+                        .ok_or("Stack underflow on SetLocal")?
+                        .clone();
                     self.stack[slot] = val;
                 }
                 Opcode::SetLocal16 => {
                     let slot = self.read_u16() as usize;
-                    let val = self.stack.last().ok_or("Stack underflow on SetLocal16")?.clone();
+                    let val = self
+                        .stack
+                        .last()
+                        .ok_or("Stack underflow on SetLocal16")?
+                        .clone();
                     self.stack[slot] = val;
                 }
 
@@ -163,8 +171,44 @@ impl VM {
                     self.stack.push(PrimitiveValue::Number(-v));
                 }
                 Opcode::Log => {
-                    let v = self.stack.pop().ok_or("Stack underflow for log")?;
-                    println!("{}", v);
+                    // 1. Read the number of arguments that are on the stack.
+                    let arg_count = self.read_byte() as usize;
+                    if self.stack.len() < arg_count {
+                        return Err("Stack underflow for log arguments".into());
+                    }
+
+                    // 2. The arguments are at the top of the stack.
+                    // The format string is the first argument, so it's deepest on the stack.
+                    let arg_start_index = self.stack.len() - arg_count;
+                    let format_string_val = &self.stack[arg_start_index];
+
+                    let mut format_string = match format_string_val {
+                        PrimitiveValue::String(s) => s.clone(),
+                        _ => return Err("First argument to log must be a format string.".into()),
+                    };
+
+                    // 3. The actual values to format are the rest of the arguments.
+                    let format_args = &self.stack[arg_start_index + 1..];
+
+                    // 4. Simple formatting loop: find '{}' and replace with the next arg.
+                    for arg in format_args {
+                        // A simple implementation. A more robust one would handle {{ and }}.
+                        if let Some(pos) = format_string.find("{}") {
+                            let arg_str = format!("{}", arg);
+                            format_string.replace_range(pos..pos + 2, &arg_str);
+                        } else {
+                            // More placeholders than arguments, stop.
+                            break;
+                        }
+                    }
+
+                    // 5. Print the final string.
+                    println!("{}", format_string);
+
+                    // 6. Pop all arguments (including the format string) off the stack.
+                    for _ in 0..arg_count {
+                        self.stack.pop();
+                    }
                 }
                 Opcode::Jump => {
                     let addr = self.read_u16() as usize;

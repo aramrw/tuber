@@ -55,12 +55,6 @@ pub struct IfStatement {
 }
 
 #[derive(Debug, PartialEq, Clone)]
-pub struct LogStatement {
-    pub expression: Expression,
-    pub span: SourceSpan,
-}
-
-#[derive(Debug, PartialEq, Clone)]
 pub struct BreakStatement {
     pub span: SourceSpan,
 }
@@ -73,7 +67,6 @@ pub enum Statement {
     Return(ReturnStatement),
     Assignment(AssignmentStatement),
     If(IfStatement),
-    Log(LogStatement),
     Break(BreakStatement),
     While(WhileStatement),
 }
@@ -87,7 +80,6 @@ impl Statement {
             Statement::Return(s) => s.span,
             Statement::Assignment(s) => s.span,
             Statement::If(s) => s.span,
-            Statement::Log(s) => s.span,
             Statement::Break(s) => s.span,
             Statement::While(s) => s.span,
         }

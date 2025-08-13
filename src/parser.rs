@@ -4,7 +4,7 @@ use miette::{NamedSource, SourceSpan};
 use crate::ast::{
     AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator, BreakStatement,
     Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement, LetStatement,
-    LogStatement, LoopStatement, NumberLiteral, Program, ReturnStatement, Statement, StringLiteral,
+    LoopStatement, NumberLiteral, Program, ReturnStatement, Statement, StringLiteral,
     WhileStatement,
 };
 
@@ -202,17 +202,17 @@ impl<'a> PaperParser<'a> {
             Some((PaperToken::Let, _)) => Ok(Statement::Let(self.parse_let_statement()?)),
             Some((PaperToken::If, _)) => Ok(Statement::If(self.parse_if_statement()?)),
             Some((PaperToken::While, _)) => self.parse_while_statement(),
-            Some((PaperToken::Log, _)) => {
-                let (_, log_span) = self.expect(PaperToken::Log)?;
-                self.expect(PaperToken::LeftParenthesis)?;
-                let expression = self.parse_expression()?;
-                self.expect(PaperToken::RightParenthesis)?;
-                let (_, semi_span) = self.expect(PaperToken::Semicolon)?;
-                Ok(Statement::Log(LogStatement {
-                    expression,
-                    span: combine_spans(log_span, semi_span),
-                }))
-            }
+            // Some((PaperToken::Log, _)) => {
+            //     let (_, log_span) = self.expect(PaperToken::Log)?;
+            //     self.expect(PaperToken::LeftParenthesis)?;
+            //     let expression = self.parse_expression()?;
+            //     self.expect(PaperToken::RightParenthesis)?;
+            //     let (_, semi_span) = self.expect(PaperToken::Semicolon)?;
+            //     Ok(Statement::Log(LogStatement {
+            //         expression,
+            //         span: combine_spans(log_span, semi_span),
+            //     }))
+            // }
             Some((PaperToken::Loop, _)) => Ok(Statement::Loop(self.parse_loop_statement()?)),
             Some((PaperToken::Ident(_), _)) => {
                 if let Some((next_tok, _)) = self.tokens.get(self.current + 1) {
