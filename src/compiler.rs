@@ -34,7 +34,7 @@ pub enum CompilerError {
         name: String,
         #[source_code]
         src: NamedSource<String>,
-        #[label("Not found in this scope")]
+        #[label("var isn't in scope")]
         span: SourceSpan,
     },
 

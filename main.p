@@ -1,12 +1,8 @@
-let language = "Paper";
-let version = 0.1;
-log("{} v{}", language, version);
-
+let var = 50;
 {
-    let x = 10;
-    log("Inside scope: {}", x); 
+    let var = 5.0;
+    log("inside: {}", var); 
 }
-
-// log("Outside scope: {}", x); 
+log("outside: {}", var); 
 
 
