@@ -20,8 +20,8 @@ pub use crate::parser::{PaperParser, ParserError};
 #[error("Lexing error")]
 #[diagnostic(code(paper::lexer::error))]
 pub enum LexerError {
-    #[error("Invalid token")]
-    #[diagnostic(help("chars/char sequence does not form a known language token."))]
+    #[error("Invalid Token")]
+    #[diagnostic(help("The character(s) do not make up a token."))]
     InvalidToken {
         // This tells miette where to get the code snippet from
         #[source_code]

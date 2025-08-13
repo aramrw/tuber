@@ -432,19 +432,6 @@ impl<'a> Compiler<'a> {
                 }
             }
 
-            // Most expressions are unchanged...
-            Expression::NumberLiteral(n) => {
-                let idx = self
-                    .chunk
-                    .add_constant(PrimitiveValue::Number(n.value as f64));
-                if idx > 255 {
-                    self.chunk.write_byte(Opcode::Constant16 as u8);
-                    self.chunk.write_u16(idx as u16);
-                } else {
-                    self.chunk.write_byte(Opcode::Constant as u8);
-                    self.chunk.write_byte(idx as u8);
-                }
-            }
             Expression::StringLiteral(s) => {
                 let idx = self.chunk.add_constant(PrimitiveValue::String(s.value));
                 if idx > 255 {
@@ -466,6 +453,17 @@ impl<'a> Compiler<'a> {
                     BinaryOperator::EqEq => self.chunk.write_byte(Opcode::Equal as u8),
                     // ... other binary operators
                     _ => {}
+                }
+            }
+            Expression::NumberLiteral(n) => {
+                // MODIFIED: The 'as f64' cast is removed because n.value is already f64.
+                let idx = self.chunk.add_constant(PrimitiveValue::Number(n.value));
+                if idx > 255 {
+                    self.chunk.write_byte(Opcode::Constant16 as u8);
+                    self.chunk.write_u16(idx as u16);
+                } else {
+                    self.chunk.write_byte(Opcode::Constant as u8);
+                    self.chunk.write_byte(idx as u8);
                 }
             }
             Expression::FunctionCall(fc) => {

@@ -73,17 +73,14 @@ pub enum PaperToken {
     #[regex(r#""([^"]*)""#, |lex| lex.slice()[1..lex.slice().len() - 1].to_string())]
     String(String),
 
-    #[regex("[0-9]+", |lex| lex.slice().parse().ok())]
-    Number(i64),
+    #[regex(r"[0-9]+(\.[0-9]+)?", |lex| lex.slice().parse().ok())]
+    Number(f64),
 
     #[regex("[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
     Ident(String),
 
     #[token("break")]
     Break,
-
-    #[token("log")]
-    Log,
 }
 
 #[derive(thiserror::Error, Debug, miette::Diagnostic)]
@@ -91,7 +88,8 @@ pub enum PaperToken {
 #[diagnostic(code(paper::parser::error))]
 pub enum ParserError {
     #[error("Unexpected token: {found:?}")]
-    #[diagnostic(help("The parser encountered a token it didn't expect. {expected_msg}"))]
+    /* The parser encountered a token it didn't expect. */
+    #[diagnostic(help("{expected_msg}"))]
     UnexpectedToken {
         found: PaperToken,
         expected: Option<PaperToken>,

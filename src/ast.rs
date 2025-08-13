@@ -94,7 +94,7 @@ pub struct Identifier {
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct NumberLiteral {
-    pub value: i64,
+    pub value: f64,
     pub span: SourceSpan,
 }
 
