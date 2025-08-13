@@ -1,5 +1,6 @@
 use clap::Parser;
 use clap::Subcommand;
+use miette::GraphicalTheme;
 use paperc::{Compiler, PaperParser, VM, lex};
 use std::fs;
 use std::path::PathBuf;
@@ -28,6 +29,13 @@ pub enum DebugCmds {
 }
 
 fn main() -> miette::Result<()> {
+    miette::set_hook(Box::new(|_| {
+        Box::new(
+            miette::MietteHandlerOpts::new()
+                .graphical_theme(GraphicalTheme::default())
+                .build(),
+        )
+    }))?;
     let args = PaperCompilerArgs::parse();
 
     let input = fs::read_to_string(&args.file).map_err(|e| {
@@ -73,4 +81,3 @@ fn main() -> miette::Result<()> {
 
     Ok(())
 }
-

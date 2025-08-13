@@ -12,12 +12,20 @@ pub struct LoopStatement {
     pub span: SourceSpan,
 }
 
+#[derive(Debug, PartialEq, Clone)]
+pub struct ReturnStatement {
+    // The value to return. optional.
+    pub value: Option<Expression>,
+    pub span: SourceSpan,
+}
+
 /// [Statement]s are (an action to be performed) rather than an [Expression] (something that evaluates to a value).
 #[derive(Debug, PartialEq, Clone)]
 pub enum Statement {
     Let(LetStatement),
     Expression(Expression),
     Loop(LoopStatement),
+    Return(ReturnStatement),
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -50,7 +58,7 @@ pub enum Expression {
     Identifier(Identifier),
     NumberLiteral(NumberLiteral),
     StringLiteral(StringLiteral),
-    FunctionCall(FunctionCallExpression)
+    FunctionCall(FunctionCallExpression),
 }
 
 #[derive(Debug, PartialEq, Clone)]

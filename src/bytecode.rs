@@ -1,6 +1,7 @@
+use derive_more::Display;
 use num_derive::{FromPrimitive, ToPrimitive};
 
-#[derive(Debug, Clone, Copy, FromPrimitive, ToPrimitive)]
+#[derive(Debug, Clone, Copy, FromPrimitive, ToPrimitive, Display)]
 #[repr(u8)]
 pub enum Opcode {
     Constant,
@@ -17,11 +18,14 @@ pub enum Opcode {
     Log,
     DefineGlobal16,
     GetGlobal16,
-    Jump
+    Jump,
+    // #[display("null")]
+    // Null,
 }
 
 #[derive(Debug, Clone)]
 pub enum Value {
+    Null,
     Number(f64),
     String(String),
 }
@@ -64,6 +68,7 @@ impl fmt::Display for Value {
         match self {
             Value::Number(n) => write!(f, "{}", n),
             Value::String(s) => write!(f, "{}", s),
+            Value::Null => write!(f, "<null>"),
         }
     }
 }

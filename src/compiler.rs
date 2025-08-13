@@ -22,6 +22,23 @@ impl Compiler {
 
     fn compile_statement(&mut self, statement: Statement) -> Result<(), String> {
         match statement {
+            Statement::Return(return_stmt) => {
+                if let Some(value) = return_stmt.value {
+                    // This part stays the same: compile the return value.
+                    self.compile_expression(value)?;
+                } else {
+                    // This is the new logic for a bare `return;`
+                    // 1. Add a `Value::Null` to the constant pool.
+                    let constant_index = self.chunk.add_constant(Value::Null);
+                    // 2. Emit an instruction to load that constant.
+                    //    (We assume the index will be small for now)
+                    self.chunk.write_byte(Opcode::Constant as u8);
+                    self.chunk.write_byte(constant_index as u8);
+                }
+
+                // Finally, emit the actual return instruction.
+                self.chunk.write_byte(Opcode::Return as u8);
+            }
             Statement::Expression(expr) => {
                 self.compile_expression(expr)?;
                 // For now, we just pTest the result of the expression if it's not assigned

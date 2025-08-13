@@ -151,6 +151,9 @@ impl VM {
                     // 2. Directly set the instruction pointer to the new address.
                     self.ip = address;
                 }
+                _ => {
+                    unimplemented!("paperc hasn't implemented: {instruction}");
+                }
             }
         }
     }

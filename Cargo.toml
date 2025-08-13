@@ -11,3 +11,4 @@ thiserror = "1.0"
 clap = { version = "4.0", features = ["derive"] }
 num-derive = "0.4.2"
 num-traits = "0.2.19"
+derive_more = { version = "2.0.1", features = ["display"] }

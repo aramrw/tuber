@@ -4,7 +4,7 @@ use thiserror::Error;
 use crate::PaperToken;
 use crate::ast::{
     BinaryExpression, BinaryOperator, Expression, FunctionCallExpression, Identifier, LetStatement,
-    LoopStatement, NumberLiteral, Program, Statement, StringLiteral,
+    LoopStatement, NumberLiteral, Program, ReturnStatement, Statement, StringLiteral,
 };
 
 pub struct PaperParser<'a> {
@@ -15,9 +15,10 @@ pub struct PaperParser<'a> {
 impl Statement {
     fn span(&self) -> SourceSpan {
         match self {
-            Statement::Let(stmt) => stmt.span,
-            Statement::Expression(expr) => expr.span(),
-            Statement::Loop(stmt) => stmt.span,
+            Statement::Let(exp) => exp.span,
+            Statement::Expression(exp) => exp.span(),
+            Statement::Loop(exp) => exp.span,
+            Statement::Return(exp) => exp.span,
         }
     }
 }
@@ -87,6 +88,26 @@ impl<'a> PaperParser<'a> {
         Ok(Program { statements })
     }
 
+    fn parse_return_statement(&mut self) -> miette::Result<ReturnStatement, ParserError> {
+        let (_, start_span) = self.expect(PaperToken::Return)?;
+        let mut value = None;
+
+        // If the next token is not a semicolon, we have a return value.
+        if !self
+            .peek()
+            .map_or(false, |(t, _)| *t == PaperToken::Semicolon)
+        {
+            value = Some(self.parse_expression()?);
+        }
+
+        let (_, end_span) = self.expect(PaperToken::Semicolon)?;
+
+        Ok(ReturnStatement {
+            value,
+            span: combine_spans(start_span, end_span),
+        })
+    }
+
     fn parse_loop_statement(&mut self) -> miette::Result<LoopStatement, ParserError> {
         // Consume the 'loop' keyword
         let (_, loop_span) = self.expect(PaperToken::Loop)?;
@@ -116,6 +137,7 @@ impl<'a> PaperParser<'a> {
         match self.peek() {
             Some((PaperToken::Let, _)) => Ok(Statement::Let(self.parse_let_statement()?)),
             Some((PaperToken::Loop, _)) => Ok(Statement::Loop(self.parse_loop_statement()?)),
+            Some((PaperToken::Return, _)) => Ok(Statement::Return(self.parse_return_statement()?)),
             _ => {
                 // This is the part that needs to change.
                 // 1. Parse any valid expression.
@@ -129,7 +151,7 @@ impl<'a> PaperParser<'a> {
     }
 
     fn parse_let_statement(&mut self) -> miette::Result<LetStatement, ParserError> {
-        let (let_token, let_span) = self.expect(PaperToken::Let)?;
+        let (_, let_span): (PaperToken, SourceSpan) = self.expect(PaperToken::Let)?;
 
         let (name_token, name_span) = self.expect_identifier()?;
         let name = Identifier {

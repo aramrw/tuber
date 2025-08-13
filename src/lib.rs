@@ -71,6 +71,10 @@ pub enum PaperToken {
     LeftBrace,
     #[token("}")]
     RightBrace,
+
+    // return statements
+    #[token("->")]
+    Return,
 }
 
 #[derive(Error, Debug, Diagnostic)]
