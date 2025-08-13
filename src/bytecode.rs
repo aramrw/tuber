@@ -1,3 +1,6 @@
+///! The bytcode for paper
+///
+///
 /// Paper Opcode
 use derive_more::Display;
 use num_derive::{FromPrimitive, ToPrimitive};
@@ -26,6 +29,11 @@ pub enum Opcode {
     Less,
     Greater,
     Geq,
+    Pop,
+    GetLocal,
+    SetLocal,
+    GetLocal16,
+    SetLocal16,
 }
 
 #[derive(Debug, Clone, Display)]

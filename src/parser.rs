@@ -9,7 +9,7 @@ use crate::ast::{
 };
 
 #[derive(Logos, Debug, PartialEq, Clone)]
-#[logos(skip(r"[ \t\n\f\r]+"))]
+#[logos(skip(r"([ \t\n\f\r]+|//[^\n]*)"))]
 pub enum PaperToken {
     #[token("let")]
     Let,
