@@ -154,6 +154,13 @@ impl<'a> Compiler<'a> {
 
     fn compile_statement(&mut self, statement: Statement) -> miette::Result<(), CompilerError> {
         match statement {
+            Statement::Block(block_stmt) => {
+                self.begin_scope();
+                for s in block_stmt.statements {
+                    self.compile_statement(s)?;
+                }
+                self.end_scope();
+            }
             Statement::Let(ls) => {
                 self.compile_expression(ls.value)?;
 

@@ -60,6 +60,12 @@ pub struct BreakStatement {
 }
 
 #[derive(Debug, PartialEq, Clone)]
+pub struct BlockStatement {
+    pub statements: Vec<Statement>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
 pub enum Statement {
     Let(LetStatement),
     Expression(Expression),
@@ -69,6 +75,7 @@ pub enum Statement {
     If(IfStatement),
     Break(BreakStatement),
     While(WhileStatement),
+    Block(BlockStatement),
 }
 
 impl Statement {
@@ -82,6 +89,7 @@ impl Statement {
             Statement::If(s) => s.span,
             Statement::Break(s) => s.span,
             Statement::While(s) => s.span,
+            Statement::Block(s) => s.span,
         }
     }
 }

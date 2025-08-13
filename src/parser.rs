@@ -2,10 +2,7 @@ use logos::Logos;
 use miette::{NamedSource, SourceSpan};
 
 use crate::ast::{
-    AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator, BreakStatement,
-    Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement, LetStatement,
-    LoopStatement, NumberLiteral, Program, ReturnStatement, Statement, StringLiteral,
-    WhileStatement,
+    AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator, BlockStatement, BreakStatement, Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement, LetStatement, LoopStatement, NumberLiteral, Program, ReturnStatement, Statement, StringLiteral, WhileStatement
 };
 
 #[derive(Logos, Debug, PartialEq, Clone)]
@@ -174,6 +171,23 @@ impl<'a> PaperParser<'a> {
             source,
             file_name,
         }
+    }
+
+    fn parse_block_statement(&mut self) -> miette::Result<Statement, ParserError> {
+        let (_, start_span) = self.expect(PaperToken::LeftBrace)?;
+        let mut statements = Vec::new();
+        while !self
+            .peek()
+            .map_or(true, |(t, _)| *t == PaperToken::RightBrace)
+        {
+            statements.push(self.parse_statement()?);
+        }
+        let (_, end_span) = self.expect(PaperToken::RightBrace)?;
+
+        Ok(Statement::Block(BlockStatement {
+            statements,
+            span: combine_spans(start_span, end_span),
+        }))
     }
 
     pub fn parse_program(&mut self) -> miette::Result<Program, ParserError> {
