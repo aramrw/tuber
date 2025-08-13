@@ -1,6 +1,7 @@
+// src/main.rs
 use clap::Parser;
 use miette::GraphicalTheme;
-use paperc::{Compiler, PaperParser, VM, lex};
+use paperc::{lex, Compiler, PaperParser, VM};
 use std::fs;
 use std::path::PathBuf;
 
@@ -21,6 +22,7 @@ fn main() -> miette::Result<()> {
         )
     }))?;
     let args = PaperCompilerArgs::parse();
+    let file_name = args.file.to_string_lossy();
 
     let input = fs::read_to_string(&args.file).map_err(|e| {
         miette::miette!(
@@ -30,7 +32,7 @@ fn main() -> miette::Result<()> {
         )
     })?;
     let tokens = lex(&input)?;
-    let mut parser = PaperParser::new(tokens.as_slice());
+    let mut parser = PaperParser::new(tokens.as_slice(), &input, &file_name);
     let program = parser.parse_program()?;
 
     // compile

@@ -1,5 +1,6 @@
-use logos::{Logos, SpannedIter, skip};
-use miette::SourceSpan;
+// src/parser.rs
+use logos::Logos;
+use miette::{NamedSource, SourceSpan};
 
 use crate::ast::{
     AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator, BreakStatement,
@@ -16,28 +17,22 @@ pub enum PaperToken {
     #[token(":")]
     Colon,
 
-    // multi-char tokens first
     #[token("==")]
     EqEq,
     #[token("!=")]
     BangEq,
     #[token("+=")]
     PlusAssign,
-
-    // single-char tokens
     #[token("=")]
     Assign,
     #[token("+")]
     Plus,
-
     #[token("<")]
     Lt,
     #[token(">")]
     Gt,
-
     #[token(">=")]
     Geq,
-
     #[token(";")]
     Semicolon,
     #[token("(")]
@@ -76,31 +71,6 @@ pub enum PaperToken {
 }
 
 #[derive(thiserror::Error, Debug, miette::Diagnostic)]
-#[error("Lexing error")]
-#[diagnostic(code(paper::lexer::error))]
-pub enum LexerError {
-    #[error("Invalid token")]
-    #[diagnostic(help("This character or sequence of characters does not form a valid token."))]
-    InvalidToken {
-        #[label("Invalid token here")]
-        span: SourceSpan,
-    },
-}
-
-pub fn lex(input: &str) -> Result<Vec<(PaperToken, SourceSpan)>, LexerError> {
-    let mut tokens = Vec::new();
-    let lexer: SpannedIter<PaperToken> = PaperToken::lexer(input).spanned();
-
-    for (token_result, span) in lexer {
-        match token_result {
-            Ok(tok) => tokens.push((tok, span.into())),
-            Err(_) => return Err(LexerError::InvalidToken { span: span.into() }),
-        }
-    }
-    Ok(tokens)
-}
-
-#[derive(thiserror::Error, Debug, miette::Diagnostic)]
 #[error("Parsing error")]
 #[diagnostic(code(paper::parser::error))]
 pub enum ParserError {
@@ -110,6 +80,8 @@ pub enum ParserError {
         found: PaperToken,
         expected: Option<PaperToken>,
         expected_msg: String,
+        #[source_code]
+        src: NamedSource<String>,
         #[label("Unexpected token here")]
         span: SourceSpan,
     },
@@ -118,6 +90,8 @@ pub enum ParserError {
     #[diagnostic(help("Expected an identifier after 'let'. For example: 'let myVar = 10;'"))]
     ExpectedIdentifier {
         found: PaperToken,
+        #[source_code]
+        src: NamedSource<String>,
         #[label("Expected identifier here")]
         span: SourceSpan,
     },
@@ -126,6 +100,8 @@ pub enum ParserError {
     #[diagnostic(help("Statements must be terminated with a semicolon."))]
     ExpectedSemicolon {
         found: PaperToken,
+        #[source_code]
+        src: NamedSource<String>,
         #[label("Expected semicolon here")]
         span: SourceSpan,
     },
@@ -133,6 +109,8 @@ pub enum ParserError {
     #[error("Unexpected end of input.")]
     #[diagnostic(help("The file ended unexpectedly."))]
     UnexpectedEndOfInput {
+        #[source_code]
+        src: NamedSource<String>,
         #[label("Unexpected end of input here")]
         span: SourceSpan,
     },
@@ -141,11 +119,22 @@ pub enum ParserError {
 pub struct PaperParser<'a> {
     tokens: &'a [(PaperToken, SourceSpan)],
     current: usize,
+    source: &'a str,
+    file_name: &'a str,
 }
 
 impl<'a> PaperParser<'a> {
-    pub fn new(tokens: &'a [(PaperToken, SourceSpan)]) -> Self {
-        Self { tokens, current: 0 }
+    pub fn new(
+        tokens: &'a [(PaperToken, SourceSpan)],
+        source: &'a str,
+        file_name: &'a str,
+    ) -> Self {
+        Self {
+            tokens,
+            current: 0,
+            source,
+            file_name,
+        }
     }
 
     pub fn parse_program(&mut self) -> miette::Result<Program, ParserError> {
@@ -169,9 +158,10 @@ impl<'a> PaperParser<'a> {
         match self.peek() {
             Some((PaperToken::If, _)) => Ok(Statement::If(self.parse_if_statement()?)),
             Some((PaperToken::Log, _)) => {
-                // New logic to handle `log` statements
                 let (_, log_span) = self.expect(PaperToken::Log)?;
+                self.expect(PaperToken::LeftParenthesis)?;
                 let expression = self.parse_expression()?;
+                self.expect(PaperToken::RightParenthesis)?;
                 let (_, semi_span) = self.expect(PaperToken::Semicolon)?;
                 Ok(Statement::Log(LogStatement {
                     expression,
@@ -210,114 +200,6 @@ impl<'a> PaperParser<'a> {
             }
         }
     }
-
-    // fn parse_assignment_statement(
-    //     &mut self,
-    //     name: Identifier,
-    //     _name_span: SourceSpan,
-    // ) -> miette::Result<AssignmentStatement, ParserError> {
-    //     let next = self
-    //         .advance()
-    //         .ok_or_else(|| ParserError::UnexpectedEndOfInput {
-    //             span: self.current_span(),
-    //         })?;
-    //     let op = next.0.clone();
-    //     let op_span = next.1;
-    //
-    //     let operator = match op {
-    //         PaperToken::Assign => AssignmentOperator::Assign,
-    //         PaperToken::PlusAssign => AssignmentOperator::PlusAssign,
-    //         _ => {
-    //             return Err(ParserError::UnexpectedToken {
-    //                 found: op.clone(),
-    //                 expected: None,
-    //                 expected_msg: "Expected assignment operator".to_string(),
-    //                 span: op_span,
-    //             });
-    //         }
-    //     };
-    //
-    //     let value = self.parse_expression()?;
-    //     let value_span = value.span();
-    //     let current_span = self.current_span();
-    //
-    //     let (semi_tok, semi_span) = self
-    //         .advance()
-    //         .ok_or_else(|| ParserError::UnexpectedEndOfInput { span: current_span })?;
-    //     if *semi_tok != PaperToken::Semicolon {
-    //         return Err(ParserError::ExpectedSemicolon {
-    //             found: semi_tok.clone(),
-    //             span: semi_span.clone(),
-    //         });
-    //     }
-    //
-    //     Ok(AssignmentStatement {
-    //         name,
-    //         operator,
-    //         value,
-    //         span: combine_spans(value_span, value_span),
-    //     })
-    // }
-
-    // fn parse_if_statement(&mut self) -> miette::Result<IfStatement, ParserError> {
-    //     let (_, if_span) = self.expect(PaperToken::If)?;
-    //     // optional parens
-    //     if self
-    //         .peek()
-    //         .map_or(false, |(t, _)| *t == PaperToken::LeftParenthesis)
-    //     {
-    //         self.expect(PaperToken::LeftParenthesis)?;
-    //         let condition = self.parse_expression()?;
-    //         let (_, rp_span) = self.expect(PaperToken::RightParenthesis)?;
-    //         self.expect(PaperToken::LeftBrace)?;
-    //         let mut then_branch = Vec::new();
-    //         while !self
-    //             .peek()
-    //             .map_or(true, |(t, _)| *t == PaperToken::RightBrace)
-    //         {
-    //             then_branch.push(self.parse_statement()?);
-    //         }
-    //         let (_, end_span) = self.expect(PaperToken::RightBrace)?;
-    //         let else_branch = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Else) {
-    //             self.advance();
-    //             self.expect(PaperToken::LeftBrace)?;
-    //             let mut body = Vec::new();
-    //             while !self
-    //                 .peek()
-    //                 .map_or(true, |(t, _)| *t == PaperToken::RightBrace)
-    //             {
-    //                 body.push(self.parse_statement()?);
-    //             }
-    //             let (_, _) = self.expect(PaperToken::RightBrace)?;
-    //             Some(body)
-    //         } else {
-    //             None
-    //         };
-    //         Ok(IfStatement {
-    //             condition,
-    //             then_branch,
-    //             else_branch,
-    //             span: combine_spans(if_span, end_span),
-    //         })
-    //     } else {
-    //         let condition = self.parse_expression()?;
-    //         self.expect(PaperToken::LeftBrace)?;
-    //         let mut then_branch = Vec::new();
-    //         while !self
-    //             .peek()
-    //             .map_or(true, |(t, _)| *t == PaperToken::RightBrace)
-    //         {
-    //             then_branch.push(self.parse_statement()?);
-    //         }
-    //         let (_, end_span) = self.expect(PaperToken::RightBrace)?;
-    //         Ok(IfStatement {
-    //             condition,
-    //             then_branch,
-    //             else_branch: None,
-    //             span: combine_spans(if_span, end_span),
-    //         })
-    //     }
-    // }
 
     fn parse_return_statement(&mut self) -> miette::Result<ReturnStatement, ParserError> {
         let (_, start_span) = self.expect(PaperToken::Return)?;
@@ -365,18 +247,21 @@ impl<'a> PaperParser<'a> {
         };
         self.expect(PaperToken::Assign)?;
         let value = self.parse_expression()?;
-        let value_span = value.span();
 
         let span_before_advance = self.current_span();
+        let source = self.source.to_string();
+        let file_name = self.file_name;
         let (semi_tok, semi_span) =
             self.advance()
                 .ok_or_else(|| ParserError::UnexpectedEndOfInput {
                     span: span_before_advance,
+                    src: NamedSource::new(file_name, source),
                 })?;
         if *semi_tok != PaperToken::Semicolon {
             return Err(ParserError::ExpectedSemicolon {
                 found: semi_tok.clone(),
                 span: *semi_span,
+                src: NamedSource::new(self.file_name, self.source.to_string()),
             });
         }
 
@@ -387,20 +272,19 @@ impl<'a> PaperParser<'a> {
         })
     }
 
-    // Corrected function
     fn expect(
         &mut self,
         expected: PaperToken,
     ) -> miette::Result<(PaperToken, SourceSpan), ParserError> {
-        // --- FIX for E0502 ---
-        let span_before_advance = self.current_span(); // Get span before mutable borrow
+        let span_before_advance = self.current_span();
+        let source = self.source.to_string();
+        let file_name = self.file_name;
         let next = self
             .advance()
             .ok_or_else(|| ParserError::UnexpectedEndOfInput {
-                span: span_before_advance, // Use the stored span
+                span: span_before_advance,
+                src: NamedSource::new(file_name, source),
             })?;
-        // --- END FIX ---
-
         if next.0 == expected {
             Ok((next.0.clone(), next.1))
         } else {
@@ -409,79 +293,44 @@ impl<'a> PaperParser<'a> {
                 expected: None,
                 expected_msg: format!("Expected {:?}", expected),
                 span: next.1,
+                src: NamedSource::new(self.file_name, self.source.to_string()),
             })
         }
     }
 
-    // Corrected function
     fn expect_identifier(&mut self) -> miette::Result<(PaperToken, SourceSpan), ParserError> {
-        // --- FIX for E0502 ---
-        let span_before_advance = self.current_span(); // Get span before mutable borrow
+        let span_before_advance = self.current_span();
+        let source = self.source.to_string();
+        let file_name = self.file_name;
         let next = self
             .advance()
             .ok_or_else(|| ParserError::UnexpectedEndOfInput {
-                span: span_before_advance, // Use the stored span
+                span: span_before_advance,
+                src: NamedSource::new(file_name, source),
             })?;
-        // --- END FIX ---
-
         match next.0 {
             PaperToken::Ident(_) => Ok((next.0.clone(), next.1)),
             _ => Err(ParserError::ExpectedIdentifier {
                 found: next.0.clone(),
                 span: next.1,
+                src: NamedSource::new(self.file_name, self.source.to_string()),
             }),
         }
     }
 
-    // fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {
-    //     match self.peek() {
-    //         Some((PaperToken::Let, _)) => Ok(Statement::Let(self.parse_let_statement()?)),
-    //         Some((PaperToken::Loop, _)) => Ok(Statement::Loop(self.parse_loop_statement()?)),
-    //         Some((PaperToken::Return, _)) => Ok(Statement::Return(self.parse_return_statement()?)),
-    //         Some((PaperToken::If, _)) => Ok(Statement::If(self.parse_if_statement()?)),
-    //         Some((PaperToken::Ident(_), _)) => {
-    //             if let Some((next_tok, _)) = self.tokens.get(self.current + 1) {
-    //                 if *next_tok == PaperToken::Assign || *next_tok == PaperToken::PlusAssign {
-    //                     let (ident_tok, ident_span) = self.advance().unwrap();
-    //                     let name = match ident_tok {
-    //                         PaperToken::Ident(s) => s.clone(),
-    //                         _ => unreachable!(),
-    //                     };
-    //
-    //                     // --- FIX for E0308 ---
-    //                     let ident = Identifier {
-    //                         name,
-    //                         span: *ident_span, // Dereference here
-    //                     };
-    //                     let assignment = self.parse_assignment_statement(ident, *ident_span)?; // And here
-    //                     // --- END FIX ---
-    //
-    //                     return Ok(Statement::Assignment(assignment));
-    //                 }
-    //             }
-    //             let expr = self.parse_expression()?;
-    //             self.expect(PaperToken::Semicolon)?;
-    //             Ok(Statement::Expression(expr))
-    //         }
-    //         _ => {
-    //             let expr = self.parse_expression()?;
-    //             self.expect(PaperToken::Semicolon)?;
-    //             Ok(Statement::Expression(expr))
-    //         }
-    //     }
-    // }
-
-    // Corrected function
     fn parse_assignment_statement(
         &mut self,
         name: Identifier,
         _name_span: SourceSpan,
     ) -> miette::Result<AssignmentStatement, ParserError> {
         let span_before_advance = self.current_span();
+        let source = self.source.to_string();
+        let file_name = self.file_name;
         let next = self
             .advance()
             .ok_or_else(|| ParserError::UnexpectedEndOfInput {
                 span: span_before_advance,
+                src: NamedSource::new(file_name, source),
             })?;
         let op = next.0.clone();
         let op_span = next.1;
@@ -495,65 +344,80 @@ impl<'a> PaperParser<'a> {
                     expected: None,
                     expected_msg: "Expected assignment operator".to_string(),
                     span: op_span,
+                    src: NamedSource::new(self.file_name, self.source.to_string()),
                 });
             }
         };
 
         let value = self.parse_expression()?;
-        let value_span = value.span();
 
-        // --- FIX for E0502 and E0308 ---
-        let span_before_advance = self.current_span(); // Hoist span
+        let span_before_advance = self.current_span();
+        let source = self.source.to_string();
+        let file_name = self.file_name;
         let (semi_tok, semi_span) =
             self.advance()
                 .ok_or_else(|| ParserError::UnexpectedEndOfInput {
                     span: span_before_advance,
+                    src: NamedSource::new(file_name, source),
                 })?;
         if *semi_tok != PaperToken::Semicolon {
             return Err(ParserError::ExpectedSemicolon {
                 found: semi_tok.clone(),
-                span: *semi_span, // Dereference here
+                span: *semi_span,
+                src: NamedSource::new(self.file_name, self.source.to_string()),
             });
         }
-        // --- END FIX ---
 
         Ok(AssignmentStatement {
             name: name.clone(),
             operator,
             value,
-            // The span for an assignment probably should cover the whole thing
             span: combine_spans(name.span, *semi_span),
         })
     }
 
     fn parse_if_statement(&mut self) -> miette::Result<IfStatement, ParserError> {
-        // 1. Consume the 'if' token
         let (_, if_span) = self.expect(PaperToken::If)?;
-
-        // 2. Parse the condition expression
         let condition = self.parse_expression()?;
 
-        // 3. Expect a colon ':'
-        self.expect(PaperToken::Colon)?;
+        let then_branch = if self.peek().map_or(false, |(t, _)| *t == PaperToken::LeftBrace) {
+            self.expect(PaperToken::LeftBrace)?;
+            let mut statements = Vec::new();
+            while !self
+                .peek()
+                .map_or(true, |(t, _)| *t == PaperToken::RightBrace)
+            {
+                statements.push(self.parse_statement()?);
+            }
+            self.expect(PaperToken::RightBrace)?;
+            statements
+        } else {
+            vec![self.parse_statement()?]
+        };
 
-        // 4. Parse ONE statement for the 'then' branch
-        let then_statement = self.parse_statement()?;
-        // We need a Vec<Statement>, so we wrap it
-        let then_branch = vec![then_statement];
-        // The end_span starts as the end of the 'then' branch
         let mut end_span = then_branch.last().unwrap().span();
-
-        // 5. Check for an 'else' branch
-        let mut else_branch = None;
-        if self.peek().map_or(false, |(t, _)| *t == PaperToken::Else) {
+        let else_branch = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Else) {
             self.advance(); // consume 'else'
-            self.expect(PaperToken::Colon)?; // expect ':' after else
-
-            let else_statement = self.parse_statement()?;
-            // update the end_span to the end of the 'else' branch
-            end_span = else_statement.span();
-            else_branch = Some(vec![else_statement]);
-        }
+            let else_statements = if self.peek().map_or(false, |(t, _)| *t == PaperToken::LeftBrace)
+            {
+                self.expect(PaperToken::LeftBrace)?;
+                let mut statements = Vec::new();
+                while !self
+                    .peek()
+                    .map_or(true, |(t, _)| *t == PaperToken::RightBrace)
+                {
+                    statements.push(self.parse_statement()?);
+                }
+                self.expect(PaperToken::RightBrace)?;
+                statements
+            } else {
+                vec![self.parse_statement()?]
+            };
+            end_span = else_statements.last().unwrap().span();
+            Some(else_statements)
+        } else {
+            None
+        };
 
         Ok(IfStatement {
             condition,
@@ -666,19 +530,15 @@ impl<'a> PaperParser<'a> {
     }
 
     fn parse_call_expression(&mut self) -> miette::Result<Expression, ParserError> {
-        // Parse the primary expression first. This will correctly parse the "log" identifier.
         let mut expr = self.parse_primary_expression()?;
 
         loop {
-            // After parsing a primary expression, check for a left parenthesis.
-            // If one is found, it's a function call.
             if self
                 .peek()
                 .map_or(false, |(t, _)| *t == PaperToken::LeftParenthesis)
             {
                 expr = self.finish_call_expression(expr)?;
             } else {
-                // If no parenthesis, it's just the primary expression.
                 break;
             }
         }
@@ -692,14 +552,12 @@ impl<'a> PaperParser<'a> {
         self.expect(PaperToken::LeftParenthesis)?;
         let mut args = Vec::new();
 
-        // Check if the call has arguments
         if !self
             .peek()
             .map_or(false, |(t, _)| *t == PaperToken::RightParenthesis)
         {
             loop {
                 args.push(self.parse_expression()?);
-                // Check for a comma to see if there are more arguments
                 if !self.peek().map_or(false, |(t, _)| *t == PaperToken::Comma) {
                     break;
                 }
@@ -719,10 +577,13 @@ impl<'a> PaperParser<'a> {
 
     fn parse_primary_expression(&mut self) -> miette::Result<Expression, ParserError> {
         let span_before_advance = self.current_span();
+        let source = self.source.to_string();
+        let file_name = self.file_name;
         let cur = self
             .advance()
             .ok_or_else(|| ParserError::UnexpectedEndOfInput {
                 span: span_before_advance,
+                src: NamedSource::new(file_name, source),
             })?;
 
         let tok = cur.0.clone();
@@ -735,7 +596,6 @@ impl<'a> PaperParser<'a> {
             PaperToken::String(s) => {
                 Ok(Expression::StringLiteral(StringLiteral { value: s, span }))
             }
-            // This case handles grouped expressions like `(1 + 2)`
             PaperToken::LeftParenthesis => {
                 let expr = self.parse_expression()?;
                 let (_, end_span) = self.expect(PaperToken::RightParenthesis)?;
@@ -751,6 +611,7 @@ impl<'a> PaperParser<'a> {
                     "Expected a number, identifier, string literal, or grouped expression."
                         .to_string(),
                 span,
+                src: NamedSource::new(self.file_name, self.source.to_string()),
             }),
         }
     }
