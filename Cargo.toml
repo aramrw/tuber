@@ -9,3 +9,5 @@ logos = "0.15.1"
 miette = { version = "7.6.0", features = ["fancy"] }
 thiserror = "1.0"
 clap = { version = "4.0", features = ["derive"] }
+num-derive = "0.4.2"
+num-traits = "0.2.19"

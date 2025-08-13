@@ -1,5 +1,10 @@
+use num_derive::{FromPrimitive, ToPrimitive};
+
+#[derive(Debug, Clone, Copy, FromPrimitive, ToPrimitive)]
+#[repr(u8)]
 pub enum Opcode {
     Constant,
+    Constant16,
     Add,
     Subtract,
     Multiply,
@@ -10,6 +15,8 @@ pub enum Opcode {
     SetGlobal,
     GetGlobal,
     Log,
+    DefineGlobal16,
+    GetGlobal16,
 }
 
 #[derive(Debug, Clone)]
@@ -36,9 +43,16 @@ impl Chunk {
         self.code.push(byte);
     }
 
-    pub fn add_constant(&mut self, value: Value) -> u8 {
+    // Now returns a usize, which can't overflow on modern machines
+    pub fn add_constant(&mut self, value: Value) -> usize {
         self.constants.push(value);
-        (self.constants.len() - 1) as u8 // Return the index of the constant
+        self.constants.len() - 1
+    }
+
+    // A helper for writing 2-byte values
+    pub fn write_u16(&mut self, value: u16) {
+        self.write_byte((value >> 8) as u8); // High byte
+        self.write_byte(value as u8); // Low byte
     }
 }
 

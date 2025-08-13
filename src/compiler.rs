@@ -32,8 +32,14 @@ impl Compiler {
                 self.compile_expression(let_stmt.value)?;
                 let name_constant_index =
                     self.chunk.add_constant(Value::String(let_stmt.name.name));
-                self.chunk.write_byte(Opcode::DefineGlobal as u8);
-                self.chunk.write_byte(name_constant_index);
+
+                if name_constant_index > 255 {
+                    self.chunk.write_byte(Opcode::DefineGlobal16 as u8);
+                    self.chunk.write_u16(name_constant_index as u16);
+                } else {
+                    self.chunk.write_byte(Opcode::DefineGlobal as u8);
+                    self.chunk.write_byte(name_constant_index as u8);
+                }
             }
             Statement::Log(log_stmt) => {
                 self.compile_expression(log_stmt.expression)?;
@@ -46,14 +52,23 @@ impl Compiler {
     fn compile_expression(&mut self, expression: Expression) -> Result<(), String> {
         match expression {
             Expression::NumberLiteral(num) => {
-                let constant_index = self.chunk.add_constant(Value::Number(num.value as f64));
-                self.chunk.write_byte(Opcode::Constant as u8);
-                self.chunk.write_byte(constant_index);
+                let value = Value::Number(num.value as f64);
+                let constant_index = self.chunk.add_constant(value);
+
+                if constant_index > 255 {
+                    // Use the wide instruction for larger indices
+                    self.chunk.write_byte(Opcode::Constant16 as u8);
+                    self.chunk.write_u16(constant_index as u16);
+                } else {
+                    // Use the compact instruction for smaller indices
+                    self.chunk.write_byte(Opcode::Constant as u8);
+                    self.chunk.write_byte(constant_index as u8);
+                }
             }
             Expression::StringLiteral(s) => {
                 let constant_index = self.chunk.add_constant(Value::String(s.value));
                 self.chunk.write_byte(Opcode::Constant as u8);
-                self.chunk.write_byte(constant_index);
+                self.chunk.write_byte(constant_index as u8);
             }
             Expression::Binary(bin_expr) => {
                 self.compile_expression(*bin_expr.left)?;
@@ -70,8 +85,14 @@ impl Compiler {
             }
             Expression::Identifier(ident) => {
                 let name_constant_index = self.chunk.add_constant(Value::String(ident.name));
-                self.chunk.write_byte(Opcode::GetGlobal as u8);
-                self.chunk.write_byte(name_constant_index);
+
+                if name_constant_index > 255 {
+                    self.chunk.write_byte(Opcode::GetGlobal16 as u8);
+                    self.chunk.write_u16(name_constant_index as u16);
+                } else {
+                    self.chunk.write_byte(Opcode::GetGlobal as u8);
+                    self.chunk.write_byte(name_constant_index as u8);
+                }
             }
         }
         Ok(())
