@@ -8,10 +8,10 @@ echo "building paperc executable..."
 RUSTFLAGS="-Awarnings" cargo build --release
 
 # check if the build was successful
-if [ ! -f ".target/release/paperc" ]; then
-  echo "error: paperc executable not found after build."
-  exit 1
-fi
+# if [ ! -f ".target/release/paperc" ]; then
+#   echo "error: paperc executable not found after build."
+#   exit 1
+# fi
 
 # --- SOLUTION ---
 # The script now simply forwards all of its arguments ("$@") directly

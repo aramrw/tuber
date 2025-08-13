@@ -379,8 +379,12 @@ impl<'a> PaperParser<'a> {
     fn parse_if_statement(&mut self) -> miette::Result<IfStatement, ParserError> {
         let (_, if_span) = self.expect(PaperToken::If)?;
         let condition = self.parse_expression()?;
+        self.expect(PaperToken::Colon)?; // <<< CHANGE: Expect a colon here
 
-        let then_branch = if self.peek().map_or(false, |(t, _)| *t == PaperToken::LeftBrace) {
+        let then_branch = if self
+            .peek()
+            .map_or(false, |(t, _)| *t == PaperToken::LeftBrace)
+        {
             self.expect(PaperToken::LeftBrace)?;
             let mut statements = Vec::new();
             while !self
@@ -398,7 +402,11 @@ impl<'a> PaperParser<'a> {
         let mut end_span = then_branch.last().unwrap().span();
         let else_branch = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Else) {
             self.advance(); // consume 'else'
-            let else_statements = if self.peek().map_or(false, |(t, _)| *t == PaperToken::LeftBrace)
+            self.expect(PaperToken::Colon)?; // <<< CHANGE: Expect a colon here too
+
+            let else_statements = if self
+                .peek()
+                .map_or(false, |(t, _)| *t == PaperToken::LeftBrace)
             {
                 self.expect(PaperToken::LeftBrace)?;
                 let mut statements = Vec::new();
