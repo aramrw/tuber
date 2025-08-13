@@ -16,29 +16,35 @@ pub struct PaperParser<'a> {
 #[error("Parsing error")]
 #[diagnostic(code(paper::parser::error))]
 pub enum ParserError {
-    #[error("Unexpected token: {found:?}, expected {expected:?}")]
-    #[diagnostic(help("The parser encountered a token it didn't expect."))]
+    #[error("Unexpected token: {found:?}")]
+    #[diagnostic(help(
+        "The parser encountered a token it didn't expect. {expected_msg}"
+    ))]
     UnexpectedToken {
         found: PaperToken,
         expected: Option<PaperToken>,
+        expected_msg: String,
         #[label("Unexpected token here")]
         span: SourceSpan,
     },
-    #[error("Expected an identifier")]
-    #[diagnostic(help("Expected an identifier after 'let'."))]
+    #[error("Expected an identifier, but found {found:?}")]
+    #[diagnostic(help("Expected an identifier after 'let'. For example: 'let myVar = 10;'"))]
     ExpectedIdentifier {
+        found: PaperToken,
         #[label("Expected identifier here")]
         span: SourceSpan,
     },
-    #[error("Expected an expression")]
-    #[diagnostic(help("Expected an expression after '='"))]
+    #[error("Expected an expression, but found {found:?}")]
+    #[diagnostic(help("Expected an expression after '='. For example: 'let x = 10;'"))]
     ExpectedExpression {
+        found: PaperToken,
         #[label("Expected expression here")]
         span: SourceSpan,
     },
-    #[error("Expected a semicolon")]
-    #[diagnostic(help("Statements must be terminated with a semicolon."))]
+    #[error("Expected a semicolon, but found {found:?}")]
+    #[diagnostic(help("Statements must be terminated with a semicolon. Try adding a ';' at the end of the statement."))]
     ExpectedSemicolon {
+        found: PaperToken,
         #[label("Expected semicolon here")]
         span: SourceSpan,
     },
@@ -48,8 +54,8 @@ pub enum ParserError {
         #[label("Invalid number literal here")]
         span: SourceSpan,
     },
-    #[error("Unexpected end of input")]
-    #[diagnostic(help("The parser reached the end of the file unexpectedly."))]
+    #[error("Unexpected end of input. The file ended unexpectedly.")]
+    #[diagnostic(help("The parser reached the end of the file unexpectedly. This might mean a statement or expression is incomplete."))]
     UnexpectedEndOfInput {
         #[label("Unexpected end of input here")]
         span: SourceSpan,
@@ -93,7 +99,17 @@ impl<'a> PaperParser<'a> {
         let value = self.parse_expression()?;
         let value_span = value.span();
 
-        self.expect(PaperToken::Semicolon)?;
+        let current_span_for_error = self.current_span();
+        let (semicolon_token, semicolon_span) = self.advance().ok_or_else(move || ParserError::UnexpectedEndOfInput {
+            span: current_span_for_error,
+        })?;
+
+        if *semicolon_token != PaperToken::Semicolon {
+            return Err(ParserError::ExpectedSemicolon {
+                found: semicolon_token.clone(),
+                span: semicolon_span.clone(),
+            });
+        }
 
         Ok(LetStatement {
             name,
@@ -170,11 +186,12 @@ impl<'a> PaperParser<'a> {
 
     fn parse_primary_expression(&mut self) -> miette::Result<Expression, ParserError> {
         let current_span_for_error = self.current_span();
-        let (token, span) = self
+                let (token, span) = self
             .advance()
-            .ok_or_else(|| ParserError::UnexpectedEndOfInput {
+            .ok_or_else(move || ParserError::UnexpectedEndOfInput {
                 span: current_span_for_error,
             })?;
+
 
         match token {
             PaperToken::Number(value) => Ok(Expression::NumberLiteral(NumberLiteral {
@@ -191,10 +208,11 @@ impl<'a> PaperParser<'a> {
                 // Consume the opening quote
                 // The token and span are already consumed by the match statement
 
+                let current_span_for_error_string = self.current_span();
                 let (string_token, string_span) = match self.advance() {
                     Some(t) => t,
                     None => return Err(ParserError::UnexpectedEndOfInput {
-                        span: self.current_span(),
+                        span: current_span_for_error_string,
                     }),
                 };
 
@@ -204,15 +222,17 @@ impl<'a> PaperParser<'a> {
                         return Err(ParserError::UnexpectedToken {
                             found: string_token.clone(),
                             expected: Some(PaperToken::String("".to_string())),
+                            expected_msg: "Expected string content".to_string(),
                             span: string_span.clone(),
                         });
                     }
                 };
 
+                let current_span_for_error_close_quote = self.current_span();
                 let (close_quote_token, close_quote_span) = match self.advance() {
                     Some(t) => t,
                     None => return Err(ParserError::UnexpectedEndOfInput {
-                        span: self.current_span(),
+                        span: current_span_for_error_close_quote,
                     }),
                 };
 
@@ -220,6 +240,7 @@ impl<'a> PaperParser<'a> {
                     return Err(ParserError::UnexpectedToken {
                         found: close_quote_token.clone(),
                         expected: Some(PaperToken::Quote),
+                        expected_msg: "Expected a closing quote".to_string(),
                         span: close_quote_span.clone(),
                     });
                 }
@@ -232,6 +253,7 @@ impl<'a> PaperParser<'a> {
             _ => Err(ParserError::UnexpectedToken {
                 found: token.clone(),
                 expected: None,
+                expected_msg: "Expected a number, identifier, or string literal".to_string(),
                 span: span.clone(),
             }),
         }
@@ -267,7 +289,8 @@ impl<'a> PaperParser<'a> {
         } else {
             Err(ParserError::UnexpectedToken {
                 found: next_token_tuple.0.clone(),
-                expected: Some(expected_token),
+                expected: None,
+                expected_msg: format!("Expected {:?}", expected_token.clone()),
                 span: next_token_tuple.1,
             })
         }
@@ -283,6 +306,7 @@ impl<'a> PaperParser<'a> {
         match next_token_tuple.0 {
             PaperToken::Ident(_) => Ok((next_token_tuple.0.clone(), next_token_tuple.1)),
             _ => Err(ParserError::ExpectedIdentifier {
+                found: next_token_tuple.0.clone(),
                 span: next_token_tuple.1,
             }),
         }
@@ -300,6 +324,7 @@ impl<'a> PaperParser<'a> {
             _ => Err(ParserError::UnexpectedToken {
                 found: next_token_tuple.0.clone(),
                 expected: Some(PaperToken::String("".to_string())),
+                expected_msg: "Expected a string literal".to_string(),
                 span: next_token_tuple.1,
             }),
         }
