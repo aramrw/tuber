@@ -202,54 +202,10 @@ impl<'a> PaperParser<'a> {
                 name: name.clone(),
                 span: span.clone(),
             })),
-            PaperToken::Quote => {
-                let open_quote_span = span.clone();
-
-                // Consume the opening quote
-                // The token and span are already consumed by the match statement
-
-                let current_span_for_error_string = self.current_span();
-                let (string_token, string_span) = match self.advance() {
-                    Some(t) => t,
-                    None => return Err(ParserError::UnexpectedEndOfInput {
-                        span: current_span_for_error_string,
-                    }),
-                };
-
-                let string_value = match string_token {
-                    PaperToken::String(s) => s.clone(),
-                    _ => {
-                        return Err(ParserError::UnexpectedToken {
-                            found: string_token.clone(),
-                            expected: Some(PaperToken::String("".to_string())),
-                            expected_msg: "Expected string content".to_string(),
-                            span: string_span.clone(),
-                        });
-                    }
-                };
-
-                let current_span_for_error_close_quote = self.current_span();
-                let (close_quote_token, close_quote_span) = match self.advance() {
-                    Some(t) => t,
-                    None => return Err(ParserError::UnexpectedEndOfInput {
-                        span: current_span_for_error_close_quote,
-                    }),
-                };
-
-                if *close_quote_token != PaperToken::Quote {
-                    return Err(ParserError::UnexpectedToken {
-                        found: close_quote_token.clone(),
-                        expected: Some(PaperToken::Quote),
-                        expected_msg: "Expected a closing quote".to_string(),
-                        span: close_quote_span.clone(),
-                    });
-                }
-
-                Ok(Expression::StringLiteral(StringLiteral {
-                    value: string_value,
-                    span: combine_spans(open_quote_span.clone(), close_quote_span.clone()),
-                }))
-            },
+            PaperToken::String(value) => Ok(Expression::StringLiteral(StringLiteral {
+                value: value.clone(),
+                span: span.clone(),
+            })),
             _ => Err(ParserError::UnexpectedToken {
                 found: token.clone(),
                 expected: None,
