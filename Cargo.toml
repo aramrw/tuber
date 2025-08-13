@@ -1,0 +1,10 @@
+[package]
+name = "paper"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+logos = "0.15.1"
+miette = { version = "7.6.0", features = ["fancy"] }
+thiserror = "1.0"
+clap = { version = "4.0", features = ["derive"] }
