@@ -4,6 +4,7 @@
 /// Paper Opcode
 use derive_more::Display;
 use num_derive::{FromPrimitive, ToPrimitive};
+
 #[derive(Debug, Clone, Copy, FromPrimitive, ToPrimitive, Display)]
 #[repr(u8)]
 pub enum Opcode {
@@ -34,17 +35,40 @@ pub enum Opcode {
     SetLocal,
     GetLocal16,
     SetLocal16,
+    Call,
+}
+
+/// A compiled function value used by the VM.
+///
+/// Contains the function's bytecode (`Chunk`), its `name`, and `arity` (the
+/// number of parameters the function accepts).
+///
+#[derive(Debug, Clone)]
+pub struct Function {
+    /// Number of parameters this function takes.
+    /// Used by the call dispatcher / frame setup to validate and read arguments.
+    pub arity: usize,
+
+    /// The bytecode, constants, and other metadata for the function.
+    pub chunk: Chunk,
+
+    /// Human-readable name for the function (useful in errors and debugging).
+    /// Anonymous functions can use an empty string.
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Display)]
 pub enum PrimitiveValue {
     #[display("<null>")]
     Null,
+    Boolean(bool),
     Number(f64),
     String(String),
+    #[display("<fn {}>", _0.name)]
+    Function(Box<Function>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Chunk {
     pub code: Vec<u8>,
     pub constants: Vec<PrimitiveValue>,

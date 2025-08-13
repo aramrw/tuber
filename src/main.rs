@@ -36,9 +36,9 @@ fn main() -> miette::Result<()> {
 
     // compile
     let compiler = Compiler::new(&input, &file_name);
-    let chunk = compiler.compile(program)?;
+    let function = compiler.compile(program)?;
 
-    let mut vm = VM::new(chunk);
+    let mut vm = VM::new(Box::new(function));
     vm.run()
         .map_err(|e| miette::miette!("Runtime error: {}", e))?;
 

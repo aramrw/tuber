@@ -2,15 +2,18 @@ use logos::Logos;
 use miette::{NamedSource, SourceSpan};
 
 use crate::ast::{
-    AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator, BlockStatement,
-    BreakStatement, Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement,
-    LetStatement, LoopStatement, NumberLiteral, Program, ReturnStatement, Statement, StringLiteral,
-    WhileStatement,
+    self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator,
+    BlockStatement, BreakStatement, Expression, FunctionCallExpression, GroupedExpression,
+    Identifier, IfStatement, LetStatement, LoopStatement, NumberLiteral, Program, ReturnStatement,
+    Statement, StringLiteral, WhileStatement,
 };
 
 #[derive(Logos, Debug, PartialEq, Clone)]
 #[logos(skip(r"([ \t\n\f\r]+|//[^\n]*)"))]
 pub enum PaperToken {
+    #[token("fn")]
+    Fn,
+
     #[token("let")]
     Let,
 
@@ -212,6 +215,7 @@ impl<'a> PaperParser<'a> {
 
     fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {
         match self.peek() {
+            Some((PaperToken::Fn, _)) => Ok(Statement::Function(self.parse_function_statement()?)),
             Some((PaperToken::Return, _)) => Ok(Statement::Return(self.parse_return_statement()?)),
             Some((PaperToken::Break, _)) => Ok(Statement::Break(self.parse_break_statement()?)),
             Some((PaperToken::Let, _)) => Ok(Statement::Let(self.parse_let_statement()?)),
@@ -246,6 +250,60 @@ impl<'a> PaperParser<'a> {
                 Ok(Statement::Expression(expr))
             }
         }
+    }
+
+    fn parse_function_statement(
+        &mut self,
+    ) -> miette::Result<ast::FunctionDeclarationStatement, ParserError> {
+        let (_, start_span) = self.expect(PaperToken::Fn)?;
+        let (name_tok, name_span) = self.expect_identifier()?;
+        let name = Identifier {
+            name: match name_tok {
+                PaperToken::Ident(s) => s,
+                _ => unreachable!(),
+            },
+            span: name_span,
+        };
+
+        self.expect(PaperToken::LeftParenthesis)?;
+        let mut parameters = Vec::new();
+        if !self
+            .peek()
+            .map_or(false, |(t, _)| *t == PaperToken::RightParenthesis)
+        {
+            loop {
+                let (param_tok, param_span) = self.expect_identifier()?;
+                parameters.push(Identifier {
+                    name: match param_tok {
+                        PaperToken::Ident(s) => s,
+                        _ => unreachable!(),
+                    },
+                    span: param_span,
+                });
+                if !self.peek().map_or(false, |(t, _)| *t == PaperToken::Comma) {
+                    break;
+                }
+                self.expect(PaperToken::Comma)?;
+            }
+        }
+        self.expect(PaperToken::RightParenthesis)?;
+
+        self.expect(PaperToken::LeftBrace)?;
+        let mut body = Vec::new();
+        while !self
+            .peek()
+            .map_or(true, |(t, _)| *t == PaperToken::RightBrace)
+        {
+            body.push(self.parse_statement()?);
+        }
+        let (_, end_span) = self.expect(PaperToken::RightBrace)?;
+
+        Ok(ast::FunctionDeclarationStatement {
+            name,
+            parameters,
+            body,
+            span: combine_spans(start_span, end_span),
+        })
     }
 
     fn parse_return_statement(&mut self) -> miette::Result<ReturnStatement, ParserError> {

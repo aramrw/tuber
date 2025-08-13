@@ -1,83 +1,130 @@
-use crate::bytecode::{Chunk, Opcode, PrimitiveValue};
+use crate::bytecode::{Chunk, Function, Opcode, PrimitiveValue};
 use num_traits::FromPrimitive;
 use std::collections::HashMap;
 
-pub struct VM {
+struct CallFrame {
+    function: Box<Function>,
     ip: usize,
+    stack_start: usize,
+}
+
+pub struct VM {
+    frames: Vec<CallFrame>,
     stack: Vec<PrimitiveValue>,
-    pub chunk: Chunk,
     globals: HashMap<String, PrimitiveValue>,
 }
 
 impl VM {
-    pub fn new(chunk: Chunk) -> Self {
-        Self {
+    pub fn new(function: Box<Function>) -> Self {
+        let mut stack = Vec::with_capacity(256);
+        stack.push(PrimitiveValue::Function(function.clone()));
+
+        let main_frame = CallFrame {
+            function,
             ip: 0,
-            stack: Vec::new(),
-            chunk,
+            stack_start: 0,
+        };
+
+        let mut frames = Vec::with_capacity(64);
+        frames.push(main_frame);
+
+        Self {
+            frames,
+            stack,
             globals: HashMap::new(),
         }
     }
 
     pub fn run(&mut self) -> Result<(), String> {
         loop {
-            // For debugging:
-            // println!("Stack: {:?}", self.stack);
-            // crate::bytecode::disassemble_instruction(&self.chunk, self.ip);
+            let frame = self.frames.last_mut().unwrap();
+            let instruction = frame.function.chunk.code[frame.ip];
+            frame.ip += 1;
 
-            let instruction = self.read_byte();
             let opcode =
                 Opcode::from_u8(instruction).ok_or(format!("Invalid opcode: {}", instruction))?;
 
             match opcode {
-                // --- NEW OPCODES for Scoping ---
+                Opcode::Call => {
+                    let arg_count = self.read_byte() as usize;
+                    let callee_pos = self.stack.len() - 1 - arg_count;
+                    let callee = self.stack[callee_pos].clone();
+                    if let PrimitiveValue::Function(function) = callee {
+                        if function.arity != arg_count {
+                            return Err(format!(
+                                "Expected {} arguments, but got {}",
+                                function.arity, arg_count
+                            ));
+                        }
+                        let new_frame = CallFrame {
+                            function,
+                            ip: 0,
+                            stack_start: callee_pos,
+                        };
+                        self.frames.push(new_frame);
+                    } else {
+                        return Err("Can only call functions and classes.".into());
+                    }
+                }
                 Opcode::Pop => {
                     self.stack.pop().ok_or("Stack underflow on Pop")?;
                 }
                 Opcode::GetLocal => {
                     let slot = self.read_byte() as usize;
-                    let val = self.stack[slot].clone();
+                    let frame = self.frames.last().unwrap();
+                    let val = self.stack[frame.stack_start + slot].clone();
                     self.stack.push(val);
                 }
                 Opcode::GetLocal16 => {
                     let slot = self.read_u16() as usize;
-                    let val = self.stack[slot].clone();
+                    let frame = self.frames.last().unwrap();
+                    let val = self.stack[frame.stack_start + slot].clone();
                     self.stack.push(val);
                 }
                 Opcode::SetLocal => {
                     let slot = self.read_byte() as usize;
+                    let frame = self.frames.last().unwrap();
                     let val = self
                         .stack
                         .last()
                         .ok_or("Stack underflow on SetLocal")?
                         .clone();
-                    self.stack[slot] = val;
+                    self.stack[frame.stack_start + slot] = val;
                 }
                 Opcode::SetLocal16 => {
                     let slot = self.read_u16() as usize;
+                    let frame = self.frames.last().unwrap();
                     let val = self
                         .stack
                         .last()
                         .ok_or("Stack underflow on SetLocal16")?
                         .clone();
-                    self.stack[slot] = val;
+                    self.stack[frame.stack_start + slot] = val;
                 }
-
-                // --- Existing Opcodes (with corrections) ---
-                Opcode::Return => return Ok(()),
+                Opcode::Return => {
+                    let return_value = self.stack.pop().ok_or("Stack underflow on return")?;
+                    let frame = self.frames.pop().unwrap();
+                    if self.frames.is_empty() {
+                        return Ok(());
+                    }
+                    self.stack.truncate(frame.stack_start);
+                    self.stack.push(return_value);
+                }
                 Opcode::Constant => {
                     let idx = self.read_byte() as usize;
-                    let v = self.chunk.constants[idx].clone();
+                    let frame = self.frames.last().unwrap();
+                    let v = frame.function.chunk.constants[idx].clone();
                     self.stack.push(v);
                 }
                 Opcode::Constant16 => {
                     let idx = self.read_u16() as usize;
-                    let v = self.chunk.constants[idx].clone();
+                    let frame = self.frames.last().unwrap();
+                    let v = frame.function.chunk.constants[idx].clone();
                     self.stack.push(v);
                 }
                 Opcode::DefineGlobal => {
                     let idx = self.read_byte() as usize;
-                    let name = match &self.chunk.constants[idx] {
+                    let name = match self.read_constant(idx) {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => return Err("Expected string as global name".into()),
                     };
@@ -86,7 +133,7 @@ impl VM {
                 }
                 Opcode::DefineGlobal16 => {
                     let idx = self.read_u16() as usize;
-                    let name = match &self.chunk.constants[idx] {
+                    let name = match self.read_constant(idx) {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => return Err("Expected string as global name".into()),
                     };
@@ -95,25 +142,22 @@ impl VM {
                 }
                 Opcode::SetGlobal => {
                     let idx = self.read_byte() as usize;
-                    let name = match &self.chunk.constants[idx] {
+                    let name = match self.read_constant(idx) {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => return Err("Expected string as global name".into()),
                     };
-                    // CORRECTED: Use last() instead of pop() to allow assignment expressions.
                     let val = self.stack.last().ok_or("Stack underflow for set")?.clone();
                     if self.globals.insert(name.clone(), val).is_none() {
-                        // Revert if the key didn't exist, and error.
                         self.globals.remove(&name);
                         return Err(format!("Undefined variable '{}'", name));
                     }
                 }
                 Opcode::SetGlobal16 => {
                     let idx = self.read_u16() as usize;
-                    let name = match &self.chunk.constants[idx] {
+                    let name = match self.read_constant(idx) {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => return Err("Expected string as global name".into()),
                     };
-                    // CORRECTED: Use last() instead of pop()
                     let val = self.stack.last().ok_or("Stack underflow for set")?.clone();
                     if self.globals.insert(name.clone(), val).is_none() {
                         self.globals.remove(&name);
@@ -122,7 +166,7 @@ impl VM {
                 }
                 Opcode::GetGlobal => {
                     let idx = self.read_byte() as usize;
-                    let name = match &self.chunk.constants[idx] {
+                    let name = match self.read_constant(idx) {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => return Err("Expected string as global name".into()),
                     };
@@ -135,7 +179,7 @@ impl VM {
                 }
                 Opcode::GetGlobal16 => {
                     let idx = self.read_u16() as usize;
-                    let name = match &self.chunk.constants[idx] {
+                    let name = match self.read_constant(idx) {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => return Err("Expected string as global name".into()),
                     };
@@ -147,7 +191,6 @@ impl VM {
                     self.stack.push(val);
                 }
 
-                // --- Unchanged Opcodes ---
                 Opcode::Add => {
                     let b = self.stack.pop().ok_or("Stack underflow")?;
                     let a = self.stack.pop().ok_or("Stack underflow")?;
@@ -171,59 +214,52 @@ impl VM {
                     self.stack.push(PrimitiveValue::Number(-v));
                 }
                 Opcode::Log => {
-                    // 1. Read the number of arguments that are on the stack.
                     let arg_count = self.read_byte() as usize;
                     if self.stack.len() < arg_count {
                         return Err("Stack underflow for log arguments".into());
                     }
-
-                    // 2. The arguments are at the top of the stack.
-                    // The format string is the first argument, so it's deepest on the stack.
                     let arg_start_index = self.stack.len() - arg_count;
                     let format_string_val = &self.stack[arg_start_index];
-
                     let mut format_string = match format_string_val {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => return Err("First argument to log must be a format string.".into()),
                     };
-
-                    // 3. The actual values to format are the rest of the arguments.
                     let format_args = &self.stack[arg_start_index + 1..];
-
-                    // 4. Simple formatting loop: find '{}' and replace with the next arg.
                     for arg in format_args {
-                        // A simple implementation. A more robust one would handle {{ and }}.
                         if let Some(pos) = format_string.find("{}") {
                             let arg_str = format!("{}", arg);
                             format_string.replace_range(pos..pos + 2, &arg_str);
                         } else {
-                            // More placeholders than arguments, stop.
                             break;
                         }
                     }
-
-                    // 5. Print the final string.
                     println!("{}", format_string);
-
-                    // 6. Pop all arguments (including the format string) off the stack.
                     for _ in 0..arg_count {
                         self.stack.pop();
                     }
                 }
                 Opcode::Jump => {
                     let addr = self.read_u16() as usize;
-                    self.ip = addr;
+                    self.frames.last_mut().unwrap().ip = addr;
                 }
                 Opcode::JumpIfFalse => {
                     let addr = self.read_u16() as usize;
                     let cond = self.stack.pop().ok_or("Stack underflow for JumpIfFalse")?;
+
+                    // NEW, STRICTER TRUTHINESS RULES
                     let is_false = match cond {
+                        // Only null and the boolean false are "falsey".
                         PrimitiveValue::Null => true,
-                        PrimitiveValue::Number(n) => n == 0.0,
-                        PrimitiveValue::String(s) => s.is_empty(),
+                        PrimitiveValue::Boolean(b) => !b,
+
+                        // Everything else is "truthy".
+                        PrimitiveValue::Number(_) => false,
+                        PrimitiveValue::String(_) => false,
+                        PrimitiveValue::Function(_) => false,
                     };
+
                     if is_false {
-                        self.ip = addr;
+                        self.frames.last_mut().unwrap().ip = addr;
                     }
                 }
                 Opcode::Equal => { /* ... */ }
@@ -236,15 +272,24 @@ impl VM {
     }
 
     fn read_u16(&mut self) -> u16 {
-        let hi = self.read_byte() as u16;
-        let lo = self.read_byte() as u16;
+        let frame = self.frames.last_mut().unwrap();
+        let hi = frame.function.chunk.code[frame.ip] as u16;
+        frame.ip += 1;
+        let lo = frame.function.chunk.code[frame.ip] as u16;
+        frame.ip += 1;
         (hi << 8) | lo
     }
 
     fn read_byte(&mut self) -> u8 {
-        let b = self.chunk.code[self.ip];
-        self.ip += 1;
+        let frame = self.frames.last_mut().unwrap();
+        let b = frame.function.chunk.code[frame.ip];
+        frame.ip += 1;
         b
+    }
+
+    fn read_constant(&self, const_idx: usize) -> &PrimitiveValue {
+        let frame = self.frames.last().unwrap();
+        &frame.function.chunk.constants[const_idx]
     }
 
     fn pop_number(&mut self) -> Result<f64, String> {

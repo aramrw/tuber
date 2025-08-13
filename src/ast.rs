@@ -6,6 +6,14 @@ pub struct Program {
 }
 
 #[derive(Debug, PartialEq, Clone)]
+pub struct FunctionDeclarationStatement {
+    pub name: Identifier,
+    pub parameters: Vec<Identifier>,
+    pub body: Vec<Statement>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
 pub struct LoopStatement {
     pub body: Vec<Statement>,
     pub span: SourceSpan,
@@ -76,6 +84,7 @@ pub enum Statement {
     Break(BreakStatement),
     While(WhileStatement),
     Block(BlockStatement),
+    Function(FunctionDeclarationStatement),
 }
 
 impl Statement {
@@ -90,6 +99,7 @@ impl Statement {
             Statement::Break(s) => s.span,
             Statement::While(s) => s.span,
             Statement::Block(s) => s.span,
+            Statement::Function(s) => s.span,
         }
     }
 }

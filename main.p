@@ -1,8 +1,7 @@
-let var = 50;
-{
-    let var = 5.0;
-    log("inside: {}", var); 
-}
-log("outside: {}", var); 
+let mut x = 1;
+
+if x == 0:
+	log("x is greater than 0");
+
 
 
