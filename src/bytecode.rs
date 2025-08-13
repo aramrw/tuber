@@ -1,7 +1,5 @@
 use derive_more::Display;
 use num_derive::{FromPrimitive, ToPrimitive};
-use miette::SourceSpan;
-
 #[derive(Debug, Clone, Copy, FromPrimitive, ToPrimitive, Display)]
 #[repr(u8)]
 pub enum Opcode {
@@ -64,4 +62,3 @@ impl Chunk {
         self.write_byte(value as u8);
     }
 }
-

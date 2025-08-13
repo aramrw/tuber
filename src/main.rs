@@ -9,7 +9,7 @@ use std::path::PathBuf;
 #[command(author, version, about, long_about = None)]
 struct PaperCompilerArgs {
     /// Path to the .ppr file to lex
-    #[arg(short, long, default_value = "main.ppr")]
+    #[arg(short, long, default_value = "main.p")]
     file: PathBuf,
 }
 
