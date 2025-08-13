@@ -1,13 +1,9 @@
 let x = 0;
 
 loop {
-    if x > 10: {
-        log("It's greater!");
+    if x > 50000: 
+        log(">!");
         break;
-    } else: {
-        log("It's not greater!");
-    }
-
     x += 1;
 }
 
