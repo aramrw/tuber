@@ -53,6 +53,11 @@ pub struct LogStatement {
 }
 
 #[derive(Debug, PartialEq, Clone)]
+pub struct BreakStatement {
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
 pub enum Statement {
     Let(LetStatement),
     Expression(Expression),
@@ -61,6 +66,7 @@ pub enum Statement {
     Assignment(AssignmentStatement),
     If(IfStatement),
     Log(LogStatement),
+    Break(BreakStatement),
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -103,7 +109,13 @@ pub enum BinaryOperator {
     BangEq,
     Lt,
     Gt,
-    Geq
+    Geq,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct GroupedExpression {
+    pub expression: Box<Expression>,
+    pub span: SourceSpan,
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -113,6 +125,7 @@ pub enum Expression {
     NumberLiteral(NumberLiteral),
     StringLiteral(StringLiteral),
     FunctionCall(FunctionCallExpression),
+    Grouped(GroupedExpression),
 }
 
 impl Expression {
@@ -123,7 +136,7 @@ impl Expression {
             Expression::NumberLiteral(n) => n.span,
             Expression::StringLiteral(s) => s.span,
             Expression::FunctionCall(fc) => fc.span,
+            Expression::Grouped(g) => g.span,
         }
     }
 }
-

@@ -3,12 +3,14 @@ use crate::bytecode::{Chunk, Opcode, Value};
 
 pub struct Compiler {
     pub chunk: Chunk,
+    pub break_points: Vec<Vec<usize>>,
 }
 
 impl Compiler {
     pub fn new() -> Self {
         Self {
             chunk: Chunk::new(),
+            break_points: vec![],
         }
     }
 
@@ -34,7 +36,24 @@ impl Compiler {
                     self.chunk.write_byte(idx as u8);
                 }
             }
+            Statement::Break(_) => {
+                if self.break_points.is_empty() {
+                    return Err("`break` can only be used inside a loop.".into());
+                }
 
+                // Emit a jump with a placeholder address
+                self.chunk.write_byte(Opcode::Jump as u8);
+
+                // Record the location of the placeholder to be patched later
+                let break_jump_location = self.chunk.code.len();
+                self.break_points
+                    .last_mut()
+                    .unwrap()
+                    .push(break_jump_location);
+
+                // Write the placeholder address bytes
+                self.chunk.write_u16(0);
+            }
             Statement::Assignment(assign) => {
                 match assign.operator {
                     AssignmentOperator::Assign => {
@@ -115,13 +134,26 @@ impl Compiler {
                 self.compile_expression(expr)?;
             }
 
+            // In compile_statement for Statement::Loop
             Statement::Loop(loop_stmt) => {
-                let start = self.chunk.code.len();
+                self.break_points.push(Vec::new()); // Start tracking breaks for this loop
+
+                let loop_start = self.chunk.code.len();
                 for s in loop_stmt.body {
                     self.compile_statement(s)?;
                 }
                 self.chunk.write_byte(Opcode::Jump as u8);
-                self.chunk.write_u16(start as u16);
+                self.chunk.write_u16(loop_start as u16);
+
+                // After the loop, this is where `break` should jump to
+                let after_loop = self.chunk.code.len();
+                if let Some(points) = self.break_points.pop() {
+                    for point in points {
+                        // Patch each break point to jump to `after_loop`
+                        self.chunk.code[point] = (after_loop as u16 >> 8) as u8;
+                        self.chunk.code[point + 1] = (after_loop as u16 & 0xFF) as u8;
+                    }
+                }
             }
 
             Statement::Return(ret) => {
@@ -160,7 +192,10 @@ impl Compiler {
                     self.chunk.write_byte(idx as u8);
                 }
             }
-
+            Expression::Grouped(g) => {
+                // This handles expressions in parentheses like `(5 + 5)`
+                self.compile_expression(*g.expression)?;
+            }
             Expression::StringLiteral(s) => {
                 let idx = self.chunk.add_constant(Value::String(s.value));
                 if idx > 255 {

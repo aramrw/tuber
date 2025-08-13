@@ -1,11 +1,14 @@
-log x = 0;
+let x = 0;
 
-loop {
-	if x >= 10 {
-		->;
-	}
-	x = x + 1;
-}
+loop: [
+	if x >= 5000000:
+		break;
+	else:
+		log("hello from the else block");
+	
+	x += 1;
+]
+
 
 log(x);
 

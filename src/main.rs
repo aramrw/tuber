@@ -29,7 +29,6 @@ fn main() -> miette::Result<()> {
             e.to_string()
         )
     })?;
-
     let tokens = lex(&input)?;
     let mut parser = PaperParser::new(tokens.as_slice());
     let program = parser.parse_program()?;
