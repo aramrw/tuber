@@ -43,7 +43,7 @@ pub enum Opcode {
 /// Contains the function's bytecode (`Chunk`), its `name`, and `arity` (the
 /// number of parameters the function accepts).
 ///
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Function {
     /// Number of parameters this function takes.
     /// Used by the call dispatcher / frame setup to validate and read arguments.
@@ -57,18 +57,16 @@ pub struct Function {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Display)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PrimitiveValue {
-    #[display("<null>")]
     Null,
     Boolean(bool),
     Number(f64),
     String(String),
-    #[display("<fn {}>", _0.name)]
     Function(Box<Function>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Chunk {
     pub code: Vec<u8>,
     pub constants: Vec<PrimitiveValue>,

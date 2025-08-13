@@ -227,7 +227,7 @@ impl VM {
                     let format_args = &self.stack[arg_start_index + 1..];
                     for arg in format_args {
                         if let Some(pos) = format_string.find("{}") {
-                            let arg_str = format!("{}", arg);
+                            let arg_str = format!("{:?}", arg);
                             format_string.replace_range(pos..pos + 2, &arg_str);
                         } else {
                             break;
@@ -262,8 +262,16 @@ impl VM {
                         self.frames.last_mut().unwrap().ip = addr;
                     }
                 }
-                Opcode::Equal => { /* ... */ }
-                Opcode::NotEqual => { /* ... */ }
+                Opcode::Equal => {
+                    let b = self.stack.pop().ok_or("Stack underflow")?;
+                    let a = self.stack.pop().ok_or("Stack underflow")?;
+                    self.stack.push(PrimitiveValue::Boolean(a == b));
+                }
+                Opcode::NotEqual => {
+                    let b = self.stack.pop().ok_or("Stack underflow")?;
+                    let a = self.stack.pop().ok_or("Stack underflow")?;
+                    self.stack.push(PrimitiveValue::Boolean(a != b));
+                }
                 Opcode::Less => self.binary_op(|a, b| if a < b { 1.0 } else { 0.0 })?,
                 Opcode::Greater => self.binary_op(|a, b| if a > b { 1.0 } else { 0.0 })?,
                 Opcode::Geq => self.binary_op(|a, b| if a >= b { 1.0 } else { 0.0 })?,
