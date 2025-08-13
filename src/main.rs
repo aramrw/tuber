@@ -1,7 +1,6 @@
-// src/main.rs
 use clap::Parser;
 use miette::GraphicalTheme;
-use paperc::{Compiler, PaperParser, VM, lex};
+use paperc::{lex, Compiler, PaperParser, VM};
 use std::fs;
 use std::path::PathBuf;
 
@@ -36,10 +35,8 @@ fn main() -> miette::Result<()> {
     let program = parser.parse_program()?;
 
     // compile
-    let compiler = Compiler::new();
-    let chunk = compiler
-        .compile(program)
-        .map_err(|e| miette::miette!("Compilation error: {}", e))?;
+    let compiler = Compiler::new(&input, &file_name);
+    let chunk = compiler.compile(program)?;
 
     let mut vm = VM::new(chunk);
     vm.run()

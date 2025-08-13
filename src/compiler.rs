@@ -1,6 +1,73 @@
 use crate::ast::*;
 use crate::bytecode::{Chunk, Opcode, PrimitiveValue};
+use miette::{Diagnostic, NamedSource, SourceSpan};
 use std::collections::HashMap;
+use thiserror::Error;
+
+#[derive(Error, Debug, Diagnostic)]
+#[error("Compilation error")]
+#[diagnostic(code(paper::compiler::error))]
+pub enum CompilerError {
+    #[error("Variable '{name}' is already declared.")]
+    #[diagnostic(help("Variables cannot be redefined in the same scope."))]
+    VariableAlreadyDeclared {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("'{name}' is redefined here")]
+        span: SourceSpan,
+    },
+
+    #[error("Cannot assign to immutable variable '{name}'.")]
+    #[diagnostic(help("Declare the variable with `let mut` to make it mutable."))]
+    ImmutableVariable {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Attempted to assign to an immutable variable here")]
+        span: SourceSpan,
+    },
+
+    #[error("Cannot find value '{name}' in this scope.")]
+    UndefinedVariable {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Not found in this scope")]
+        span: SourceSpan,
+    },
+
+    #[error("`break` can only be used inside a loop.")]
+    BreakOutsideLoop {
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("This `break` is not inside a `loop` or `while` statement")]
+        span: SourceSpan,
+    },
+    
+    #[error("Invalid argument count for function '{name}'.")]
+    #[diagnostic(help("Expected {expected} arguments, but got {got}."))]
+    InvalidArgumentCount {
+        name: String,
+        expected: usize,
+        got: usize,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("here")]
+        span: SourceSpan,
+    },
+    
+    #[error("Unsupported function call '{name}'.")]
+    #[diagnostic(help("Only built-in functions are supported at the moment."))]
+    UnsupportedFunction {
+         name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("This function is not supported")]
+        span: SourceSpan,
+    }
+}
+
 
 #[derive(Clone)]
 struct Symbol {
@@ -8,22 +75,26 @@ struct Symbol {
     mutable: bool,
 }
 
-pub struct Compiler {
+pub struct Compiler<'a> {
     pub chunk: Chunk,
     pub break_points: Vec<Vec<usize>>,
     symbols: HashMap<String, Symbol>,
+    source: &'a str,
+    file_name: &'a str,
 }
 
-impl Compiler {
-    pub fn new() -> Self {
+impl<'a> Compiler<'a> {
+    pub fn new(source: &'a str, file_name: &'a str) -> Self {
         Self {
             chunk: Chunk::new(),
             break_points: vec![],
             symbols: HashMap::new(),
+            source,
+            file_name,
         }
     }
 
-    pub fn compile(mut self, program: Program) -> Result<Chunk, String> {
+    pub fn compile(mut self, program: Program) -> miette::Result<Chunk, CompilerError> {
         for stmt in program.statements {
             self.compile_statement(stmt)?;
         }
@@ -32,11 +103,15 @@ impl Compiler {
         Ok(self.chunk)
     }
 
-    fn compile_statement(&mut self, statement: Statement) -> Result<(), String> {
+    fn compile_statement(&mut self, statement: Statement) -> miette::Result<(), CompilerError> {
         match statement {
             Statement::Let(ls) => {
                 if self.symbols.contains_key(&ls.name.name) {
-                    return Err(format!("Variable '{}' is already declared.", ls.name.name));
+                    return Err(CompilerError::VariableAlreadyDeclared {
+                        name: ls.name.name,
+                        span: ls.name.span,
+                        src: NamedSource::new(self.file_name, self.source.to_string()),
+                    });
                 }
 
                 self.compile_expression(ls.value)?;
@@ -57,9 +132,12 @@ impl Compiler {
                     self.chunk.write_byte(idx as u8);
                 }
             }
-            Statement::Break(_) => {
+            Statement::Break(bs) => {
                 if self.break_points.is_empty() {
-                    return Err("`break` can only be used inside a loop.".into());
+                    return Err(CompilerError::BreakOutsideLoop {
+                        span: bs.span,
+                        src: NamedSource::new(self.file_name, self.source.to_string()),
+                    });
                 }
 
                 // Emit a jump with a placeholder address
@@ -78,16 +156,18 @@ impl Compiler {
             Statement::Assignment(assign) => {
                 if let Some(symbol) = self.symbols.get(&assign.name.name) {
                     if !symbol.mutable {
-                        return Err(format!(
-                            "Cannot assign to immutable variable '{}'.",
-                            assign.name.name
-                        ));
+                        return Err(CompilerError::ImmutableVariable {
+                            name: assign.name.name,
+                            span: assign.name.span,
+                            src: NamedSource::new(self.file_name, self.source.to_string()),
+                        });
                     }
                 } else {
-                    return Err(format!(
-                        "Cannot find value '{}' in this scope",
-                        assign.name.name
-                    ));
+                    return Err(CompilerError::UndefinedVariable {
+                        name: assign.name.name,
+                        span: assign.name.span,
+                        src: NamedSource::new(self.file_name, self.source.to_string()),
+                    });
                 }
 
                 match assign.operator {
@@ -174,6 +254,7 @@ impl Compiler {
             }
 
             Statement::While(while_stmt) => {
+                self.break_points.push(Vec::new()); // Also track breaks for while loops
                 // 1. Mark where the loop starts, so we can jump back to it.
                 let loop_start = self.chunk.code.len();
 
@@ -196,9 +277,17 @@ impl Compiler {
                 self.chunk.write_u16(loop_start as u16);
 
                 // 6. Patch the exit jump to point to the instruction right after the loop.
-                let after_loop = self.chunk.code.len() as u16;
-                self.chunk.code[exit_jump_placeholder] = (after_loop >> 8) as u8;
-                self.chunk.code[exit_jump_placeholder + 1] = (after_loop & 0xFF) as u8;
+                let after_loop = self.chunk.code.len();
+                self.chunk.code[exit_jump_placeholder] = (after_loop as u16 >> 8) as u8;
+                self.chunk.code[exit_jump_placeholder + 1] = ((after_loop & 0xFF)) as u8;
+                
+                 if let Some(points) = self.break_points.pop() {
+                    for point in points {
+                        // Patch each break point to jump to `after_loop`
+                        self.chunk.code[point] = (after_loop as u16 >> 8) as u8;
+                        self.chunk.code[point + 1] = (after_loop as u16 & 0xFF) as u8;
+                    }
+                }
             }
 
             // In compile_statement for Statement::Loop
@@ -247,7 +336,7 @@ impl Compiler {
         Ok(())
     }
 
-    fn compile_expression(&mut self, expression: Expression) -> Result<(), String> {
+    fn compile_expression(&mut self, expression: Expression) -> miette::Result<(), CompilerError> {
         match expression {
             Expression::NumberLiteral(n) => {
                 let idx = self
@@ -277,6 +366,13 @@ impl Compiler {
             }
 
             Expression::Identifier(id) => {
+                if !self.symbols.contains_key(&id.name) {
+                    return Err(CompilerError::UndefinedVariable {
+                        name: id.name,
+                        span: id.span,
+                        src: NamedSource::new(self.file_name, self.source.to_string()),
+                    });
+                }
                 let idx = self.chunk.add_constant(PrimitiveValue::String(id.name));
                 if idx > 255 {
                     self.chunk.write_byte(Opcode::GetGlobal16 as u8);
@@ -289,17 +385,36 @@ impl Compiler {
 
             Expression::FunctionCall(fc) => {
                 // only built-in `log` supported
-                if let Expression::Identifier(Identifier { name, .. }) = *fc.callee {
+                if let Expression::Identifier(Identifier { ref name, .. }) = *fc.callee {
                     if name == "log" {
                         if fc.arguments.len() != 1 {
-                            return Err("log() expects exactly one argument.".into());
+                            return Err(CompilerError::InvalidArgumentCount {
+                                name: name.clone(),
+                                expected: 1,
+                                got: fc.arguments.len(),
+                                span: fc.span,
+                                src: NamedSource::new(self.file_name, self.source.to_string()),
+                            });
                         }
                         self.compile_expression(fc.arguments[0].clone())?;
                         self.chunk.write_byte(Opcode::Log as u8);
                         return Ok(());
                     }
                 }
-                return Err("Only built-in 'log' supported for now".into());
+                if let Expression::Identifier(callee_ident) = *fc.callee {
+                     return Err(CompilerError::UnsupportedFunction {
+                        name: callee_ident.name,
+                        span: fc.span,
+                        src: NamedSource::new(self.file_name, self.source.to_string()),
+                    });
+                } else {
+                    // Fallback for non-identifier callees
+                     return Err(CompilerError::UnsupportedFunction {
+                        name: "complex expression".to_string(),
+                        span: fc.span,
+                        src: NamedSource::new(self.file_name, self.source.to_string()),
+                    });
+                }
             }
 
             Expression::Binary(b) => {
