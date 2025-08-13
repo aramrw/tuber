@@ -69,6 +69,10 @@ impl VM {
                     let value = self.globals.get(&name).cloned().ok_or(format!("Undefined variable '{}'", name))?;
                     self.stack.push(value);
                 },
+                Opcode::Log => {
+                    let value = self.stack.pop().ok_or("Stack underflow for Log operation".to_string())?;
+                    println!("{:?}", value);
+                },
             }
         }
     }
@@ -110,6 +114,7 @@ impl From<u8> for Opcode {
             7 => Opcode::DefineGlobal,
             8 => Opcode::SetGlobal,
             9 => Opcode::GetGlobal,
+            10 => Opcode::Log,
             _ => panic!("Invalid opcode"),
         }
     }

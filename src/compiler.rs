@@ -35,6 +35,10 @@ impl Compiler {
                 self.chunk.write_byte(Opcode::DefineGlobal as u8);
                 self.chunk.write_byte(name_constant_index);
             }
+            Statement::Log(log_stmt) => {
+                self.compile_expression(log_stmt.expression)?;
+                self.chunk.write_byte(Opcode::Log as u8);
+            }
         }
         Ok(())
     }

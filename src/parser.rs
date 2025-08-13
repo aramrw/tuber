@@ -3,7 +3,7 @@ use thiserror::Error;
 
 use crate::PaperToken;
 use crate::ast::{
-    BinaryExpression, BinaryOperator, Expression, Identifier, LetStatement, NumberLiteral, Program,
+    BinaryExpression, BinaryOperator, Expression, Identifier, LetStatement, LogStatement, NumberLiteral, Program,
     Statement, StringLiteral,
 };
 
@@ -78,6 +78,7 @@ impl<'a> PaperParser<'a> {
     fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {
         match self.peek() {
             Some((PaperToken::Let, _)) => Ok(Statement::Let(self.parse_let_statement()?)),
+            Some((PaperToken::Log, _)) => Ok(Statement::Log(self.parse_log_statement()?)),
             _ => Ok(Statement::Expression(self.parse_expression()?)),
         }
     }
@@ -115,6 +116,30 @@ impl<'a> PaperParser<'a> {
             name,
             value,
             span: combine_spans(let_span, value_span),
+        })
+    }
+
+    fn parse_log_statement(&mut self) -> miette::Result<LogStatement, ParserError> {
+        let (log_token, log_span) = self.expect(PaperToken::Log)?;
+
+        let expression = self.parse_expression()?;
+        let expression_span = expression.span();
+
+        let current_span_for_error = self.current_span();
+        let (semicolon_token, semicolon_span) = self.advance().ok_or_else(move || ParserError::UnexpectedEndOfInput {
+            span: current_span_for_error,
+        })?;
+
+        if *semicolon_token != PaperToken::Semicolon {
+            return Err(ParserError::ExpectedSemicolon {
+                found: semicolon_token.clone(),
+                span: semicolon_span.clone(),
+            });
+        }
+
+        Ok(LogStatement {
+            expression,
+            span: combine_spans(log_span, expression_span),
         })
     }
 

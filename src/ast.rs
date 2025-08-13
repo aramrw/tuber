@@ -9,6 +9,13 @@ pub struct Program {
 pub enum Statement {
     Let(LetStatement),
     Expression(Expression),
+    Log(LogStatement),
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct LogStatement {
+    pub expression: Expression,
+    pub span: SourceSpan,
 }
 
 #[derive(Debug, PartialEq, Clone)]

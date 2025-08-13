@@ -9,6 +9,7 @@ pub enum Opcode {
     DefineGlobal,
     SetGlobal,
     GetGlobal,
+    Log,
 }
 
 #[derive(Debug, Clone)]
