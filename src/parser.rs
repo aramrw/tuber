@@ -13,6 +13,9 @@ pub enum PaperToken {
     #[token("let")]
     Let,
 
+    #[token(":")]
+    Colon,
+
     // multi-char tokens first
     #[token("==")]
     EqEq,
@@ -164,6 +167,7 @@ impl<'a> PaperParser<'a> {
 
     fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {
         match self.peek() {
+            Some((PaperToken::If, _)) => Ok(Statement::If(self.parse_if_statement()?)),
             Some((PaperToken::Log, _)) => {
                 // New logic to handle `log` statements
                 let (_, log_span) = self.expect(PaperToken::Log)?;
@@ -178,7 +182,6 @@ impl<'a> PaperParser<'a> {
             Some((PaperToken::Let, _)) => Ok(Statement::Let(self.parse_let_statement()?)),
             Some((PaperToken::Loop, _)) => Ok(Statement::Loop(self.parse_loop_statement()?)),
             Some((PaperToken::Return, _)) => Ok(Statement::Return(self.parse_return_statement()?)),
-            Some((PaperToken::If, _)) => Ok(Statement::If(self.parse_if_statement()?)),
             Some((PaperToken::Ident(_), _)) => {
                 if let Some((next_tok, _)) = self.tokens.get(self.current + 1) {
                     if *next_tok == PaperToken::Assign || *next_tok == PaperToken::PlusAssign {
@@ -523,74 +526,41 @@ impl<'a> PaperParser<'a> {
         })
     }
 
-    // Corrected function
     fn parse_if_statement(&mut self) -> miette::Result<IfStatement, ParserError> {
+        // 1. Consume the 'if' token
         let (_, if_span) = self.expect(PaperToken::If)?;
-        // optional parens
-        if self
-            .peek()
-            .map_or(false, |(t, _)| *t == PaperToken::LeftParenthesis)
-        {
-            self.expect(PaperToken::LeftParenthesis)?;
-            let condition = self.parse_expression()?;
 
-            // --- FIX for unused variable ---
-            let (_, _rp_span) = self.expect(PaperToken::RightParenthesis)?; // Use underscore
-            // --- END FIX ---
+        // 2. Parse the condition expression
+        let condition = self.parse_expression()?;
 
-            self.expect(PaperToken::LeftBrace)?;
-            let mut then_branch = Vec::new();
-            while !self
-                .peek()
-                // This condition is tricky. A missing `}` would loop forever.
-                // Let's check for RightBrace OR end of input.
-                .map_or(true, |(t, _)| *t == PaperToken::RightBrace)
-                && !self.is_at_end()
-            {
-                then_branch.push(self.parse_statement()?);
-            }
-            let (_, end_span) = self.expect(PaperToken::RightBrace)?;
-            let else_branch = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Else) {
-                self.advance();
-                self.expect(PaperToken::LeftBrace)?;
-                let mut body = Vec::new();
-                while !self
-                    .peek()
-                    .map_or(true, |(t, _)| *t == PaperToken::RightBrace)
-                    && !self.is_at_end()
-                {
-                    body.push(self.parse_statement()?);
-                }
-                let (_, _) = self.expect(PaperToken::RightBrace)?;
-                Some(body)
-            } else {
-                None
-            };
-            Ok(IfStatement {
-                condition,
-                then_branch,
-                else_branch,
-                span: combine_spans(if_span, end_span),
-            })
-        } else {
-            let condition = self.parse_expression()?;
-            self.expect(PaperToken::LeftBrace)?;
-            let mut then_branch = Vec::new();
-            while !self
-                .peek()
-                .map_or(true, |(t, _)| *t == PaperToken::RightBrace)
-                && !self.is_at_end()
-            {
-                then_branch.push(self.parse_statement()?);
-            }
-            let (_, end_span) = self.expect(PaperToken::RightBrace)?;
-            Ok(IfStatement {
-                condition,
-                then_branch,
-                else_branch: None,
-                span: combine_spans(if_span, end_span),
-            })
+        // 3. Expect a colon ':'
+        self.expect(PaperToken::Colon)?;
+
+        // 4. Parse ONE statement for the 'then' branch
+        let then_statement = self.parse_statement()?;
+        // We need a Vec<Statement>, so we wrap it
+        let then_branch = vec![then_statement];
+        // The end_span starts as the end of the 'then' branch
+        let mut end_span = then_branch.last().unwrap().span();
+
+        // 5. Check for an 'else' branch
+        let mut else_branch = None;
+        if self.peek().map_or(false, |(t, _)| *t == PaperToken::Else) {
+            self.advance(); // consume 'else'
+            self.expect(PaperToken::Colon)?; // expect ':' after else
+
+            let else_statement = self.parse_statement()?;
+            // update the end_span to the end of the 'else' branch
+            end_span = else_statement.span();
+            else_branch = Some(vec![else_statement]);
         }
+
+        Ok(IfStatement {
+            condition,
+            then_branch,
+            else_branch,
+            span: combine_spans(if_span, end_span),
+        })
     }
 
     fn parse_expression(&mut self) -> miette::Result<Expression, ParserError> {

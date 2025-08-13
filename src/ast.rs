@@ -69,6 +69,21 @@ pub enum Statement {
     Break(BreakStatement),
 }
 
+impl Statement {
+    pub fn span(&self) -> SourceSpan {
+        match self {
+            Statement::Let(s) => s.span,
+            Statement::Expression(e) => e.span(),
+            Statement::Loop(s) => s.span,
+            Statement::Return(s) => s.span,
+            Statement::Assignment(s) => s.span,
+            Statement::If(s) => s.span,
+            Statement::Log(s) => s.span,
+            Statement::Break(s) => s.span,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Clone)]
 pub struct Identifier {
     pub name: String,
