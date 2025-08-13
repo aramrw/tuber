@@ -1,5 +1,5 @@
 use crate::ast::*;
-use crate::bytecode::{Chunk, Opcode, Value};
+use crate::bytecode::{Chunk, Opcode, PrimitiveValue};
 
 pub struct Compiler {
     pub chunk: Chunk,
@@ -27,7 +27,7 @@ impl Compiler {
         match statement {
             Statement::Let(ls) => {
                 self.compile_expression(ls.value)?;
-                let idx = self.chunk.add_constant(Value::String(ls.name.name));
+                let idx = self.chunk.add_constant(PrimitiveValue::String(ls.name.name));
                 if idx > 255 {
                     self.chunk.write_byte(Opcode::DefineGlobal16 as u8);
                     self.chunk.write_u16(idx as u16);
@@ -58,7 +58,7 @@ impl Compiler {
                 match assign.operator {
                     AssignmentOperator::Assign => {
                         self.compile_expression(assign.value)?;
-                        let name_idx = self.chunk.add_constant(Value::String(assign.name.name));
+                        let name_idx = self.chunk.add_constant(PrimitiveValue::String(assign.name.name));
                         if name_idx > 255 {
                             self.chunk.write_byte(Opcode::SetGlobal as u8);
                             self.chunk.write_u16(name_idx as u16);
@@ -76,7 +76,7 @@ impl Compiler {
                         // add
                         self.chunk.write_byte(Opcode::Add as u8);
                         // store
-                        let name_idx = self.chunk.add_constant(Value::String(assign.name.name));
+                        let name_idx = self.chunk.add_constant(PrimitiveValue::String(assign.name.name));
                         if name_idx > 255 {
                             self.chunk.write_byte(Opcode::SetGlobal as u8);
                             self.chunk.write_u16(name_idx as u16);
@@ -160,7 +160,7 @@ impl Compiler {
                 if let Some(v) = ret.value {
                     self.compile_expression(v)?;
                 } else {
-                    let const_idx = self.chunk.add_constant(Value::Null);
+                    let const_idx = self.chunk.add_constant(PrimitiveValue::Null);
                     if const_idx > 255 {
                         self.chunk.write_byte(Opcode::Constant16 as u8);
                         self.chunk.write_u16(const_idx as u16);
@@ -183,7 +183,7 @@ impl Compiler {
     fn compile_expression(&mut self, expression: Expression) -> Result<(), String> {
         match expression {
             Expression::NumberLiteral(n) => {
-                let idx = self.chunk.add_constant(Value::Number(n.value as f64));
+                let idx = self.chunk.add_constant(PrimitiveValue::Number(n.value as f64));
                 if idx > 255 {
                     self.chunk.write_byte(Opcode::Constant16 as u8);
                     self.chunk.write_u16(idx as u16);
@@ -197,7 +197,7 @@ impl Compiler {
                 self.compile_expression(*g.expression)?;
             }
             Expression::StringLiteral(s) => {
-                let idx = self.chunk.add_constant(Value::String(s.value));
+                let idx = self.chunk.add_constant(PrimitiveValue::String(s.value));
                 if idx > 255 {
                     self.chunk.write_byte(Opcode::Constant16 as u8);
                     self.chunk.write_u16(idx as u16);
@@ -208,7 +208,7 @@ impl Compiler {
             }
 
             Expression::Identifier(id) => {
-                let idx = self.chunk.add_constant(Value::String(id.name));
+                let idx = self.chunk.add_constant(PrimitiveValue::String(id.name));
                 if idx > 255 {
                     self.chunk.write_byte(Opcode::GetGlobal16 as u8);
                     self.chunk.write_u16(idx as u16);

@@ -1,13 +1,13 @@
-use crate::bytecode::{Chunk, Opcode, Value};
+use crate::bytecode::{Chunk, Opcode, PrimitiveValue};
 use num_traits::FromPrimitive;
 
 use std::collections::HashMap;
 
 pub struct VM {
     ip: usize,
-    stack: Vec<Value>,
+    stack: Vec<PrimitiveValue>,
     pub chunk: Chunk,
-    globals: HashMap<String, Value>,
+    globals: HashMap<String, PrimitiveValue>,
 }
 
 impl VM {
@@ -31,7 +31,7 @@ impl VM {
                     let b = self.pop_number()?;
                     let a = self.pop_number()?;
                     self.stack
-                        .push(Value::Number(if a >= b { 1.0 } else { 0.0 }));
+                        .push(PrimitiveValue::Number(if a >= b { 1.0 } else { 0.0 }));
                 }
                 Opcode::Constant => {
                     let idx = self.read_byte() as usize;
@@ -50,13 +50,13 @@ impl VM {
                     let b = self.stack.pop().ok_or("Stack underflow")?;
                     let a = self.stack.pop().ok_or("Stack underflow")?;
                     match (a, b) {
-                        (Value::Number(a_n), Value::Number(b_n)) => {
-                            self.stack.push(Value::Number(a_n + b_n))
+                        (PrimitiveValue::Number(a_n), PrimitiveValue::Number(b_n)) => {
+                            self.stack.push(PrimitiveValue::Number(a_n + b_n))
                         }
-                        (Value::String(a_s), Value::String(b_s)) => {
+                        (PrimitiveValue::String(a_s), PrimitiveValue::String(b_s)) => {
                             let mut r = a_s;
                             r.push_str(&b_s);
-                            self.stack.push(Value::String(r));
+                            self.stack.push(PrimitiveValue::String(r));
                         }
                         _ => return Err("Operands must be two numbers or two strings for +".into()),
                     }
@@ -68,13 +68,13 @@ impl VM {
 
                 Opcode::Negate => {
                     let v = self.pop_number()?;
-                    self.stack.push(Value::Number(-v));
+                    self.stack.push(PrimitiveValue::Number(-v));
                 }
 
                 Opcode::DefineGlobal => {
                     let idx = self.read_byte() as usize;
                     let name = match &self.chunk.constants[idx] {
-                        Value::String(s) => s.clone(),
+                        PrimitiveValue::String(s) => s.clone(),
                         _ => return Err("Expected string as global name".into()),
                     };
                     let val = self.stack.pop().ok_or("Stack underflow for define")?;
@@ -86,7 +86,7 @@ impl VM {
                     let lo = self.read_byte() as u16;
                     let idx = ((hi << 8) | lo) as usize;
                     let name = match &self.chunk.constants[idx] {
-                        Value::String(s) => s.clone(),
+                        PrimitiveValue::String(s) => s.clone(),
                         _ => return Err("Expected string as global name".into()),
                     };
                     let val = self.stack.pop().ok_or("Stack underflow for define")?;
@@ -96,7 +96,7 @@ impl VM {
                 Opcode::SetGlobal => {
                     let idx = self.read_byte() as usize;
                     let name = match &self.chunk.constants[idx] {
-                        Value::String(s) => s.clone(),
+                        PrimitiveValue::String(s) => s.clone(),
                         _ => return Err("Expected string as global name".into()),
                     };
                     let val = self.stack.pop().ok_or("Stack underflow for set")?;
@@ -110,7 +110,7 @@ impl VM {
                 Opcode::GetGlobal => {
                     let idx = self.read_byte() as usize;
                     let name = match &self.chunk.constants[idx] {
-                        Value::String(s) => s.clone(),
+                        PrimitiveValue::String(s) => s.clone(),
                         _ => return Err("Expected string as global name".into()),
                     };
                     let val = self
@@ -126,7 +126,7 @@ impl VM {
                     let lo = self.read_byte() as u16;
                     let idx = ((hi << 8) | lo) as usize;
                     let name = match &self.chunk.constants[idx] {
-                        Value::String(s) => s.clone(),
+                        PrimitiveValue::String(s) => s.clone(),
                         _ => return Err("Expected string as global name".into()),
                     };
                     let val = self
@@ -151,9 +151,9 @@ impl VM {
                     let addr = self.read_u16() as usize;
                     let cond = self.stack.pop().ok_or("Stack underflow for JumpIfFalse")?;
                     let is_false = match cond {
-                        Value::Null => true,
-                        Value::Number(n) => n == 0.0,
-                        Value::String(s) => s.is_empty(),
+                        PrimitiveValue::Null => true,
+                        PrimitiveValue::Number(n) => n == 0.0,
+                        PrimitiveValue::String(s) => s.is_empty(),
                     };
                     if is_false {
                         self.ip = addr;
@@ -164,36 +164,38 @@ impl VM {
                     let b = self.stack.pop().ok_or("Stack underflow")?;
                     let a = self.stack.pop().ok_or("Stack underflow")?;
                     let res = match (a, b) {
-                        (Value::Number(a_n), Value::Number(b_n)) => a_n == b_n,
-                        (Value::String(a_s), Value::String(b_s)) => a_s == b_s,
+                        (PrimitiveValue::Number(a_n), PrimitiveValue::Number(b_n)) => a_n == b_n,
+                        (PrimitiveValue::String(a_s), PrimitiveValue::String(b_s)) => a_s == b_s,
                         _ => false,
                     };
-                    self.stack.push(Value::Number(if res { 1.0 } else { 0.0 }));
+                    self.stack
+                        .push(PrimitiveValue::Number(if res { 1.0 } else { 0.0 }));
                 }
 
                 Opcode::NotEqual => {
                     let b = self.stack.pop().ok_or("Stack underflow")?;
                     let a = self.stack.pop().ok_or("Stack underflow")?;
                     let res = match (a, b) {
-                        (Value::Number(a_n), Value::Number(b_n)) => a_n != b_n,
-                        (Value::String(a_s), Value::String(b_s)) => a_s != b_s,
+                        (PrimitiveValue::Number(a_n), PrimitiveValue::Number(b_n)) => a_n != b_n,
+                        (PrimitiveValue::String(a_s), PrimitiveValue::String(b_s)) => a_s != b_s,
                         _ => true,
                     };
-                    self.stack.push(Value::Number(if res { 1.0 } else { 0.0 }));
+                    self.stack
+                        .push(PrimitiveValue::Number(if res { 1.0 } else { 0.0 }));
                 }
 
                 Opcode::Less => {
                     let b = self.pop_number()?;
                     let a = self.pop_number()?;
                     self.stack
-                        .push(Value::Number(if a < b { 1.0 } else { 0.0 }));
+                        .push(PrimitiveValue::Number(if a < b { 1.0 } else { 0.0 }));
                 }
 
                 Opcode::Greater => {
                     let b = self.pop_number()?;
                     let a = self.pop_number()?;
                     self.stack
-                        .push(Value::Number(if a > b { 1.0 } else { 0.0 }));
+                        .push(PrimitiveValue::Number(if a > b { 1.0 } else { 0.0 }));
                 }
             }
         }
@@ -213,7 +215,7 @@ impl VM {
 
     fn pop_number(&mut self) -> Result<f64, String> {
         match self.stack.pop() {
-            Some(Value::Number(n)) => Ok(n),
+            Some(PrimitiveValue::Number(n)) => Ok(n),
             _ => Err("Expected a number on the stack".into()),
         }
     }
@@ -224,7 +226,7 @@ impl VM {
     {
         let b = self.pop_number()?;
         let a = self.pop_number()?;
-        self.stack.push(Value::Number(op(a, b)));
+        self.stack.push(PrimitiveValue::Number(op(a, b)));
         Ok(())
     }
 }

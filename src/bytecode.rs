@@ -1,3 +1,5 @@
+
+/// Paper Opcode
 use derive_more::Display;
 use num_derive::{FromPrimitive, ToPrimitive};
 #[derive(Debug, Clone, Copy, FromPrimitive, ToPrimitive, Display)]
@@ -27,7 +29,7 @@ pub enum Opcode {
 }
 
 #[derive(Debug, Clone, Display)]
-pub enum Value {
+pub enum PrimitiveValue {
     #[display("<null>")]
     Null,
     Number(f64),
@@ -37,7 +39,7 @@ pub enum Value {
 #[derive(Debug)]
 pub struct Chunk {
     pub code: Vec<u8>,
-    pub constants: Vec<Value>,
+    pub constants: Vec<PrimitiveValue>,
 }
 
 impl Chunk {
@@ -52,7 +54,7 @@ impl Chunk {
         self.code.push(byte);
     }
 
-    pub fn add_constant(&mut self, value: Value) -> usize {
+    pub fn add_constant(&mut self, value: PrimitiveValue) -> usize {
         self.constants.push(value);
         self.constants.len() - 1
     }

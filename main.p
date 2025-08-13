@@ -1,9 +1,9 @@
 let x = 0;
 
 loop {
-    if x > 50000: 
+    if x >= 50000: 
         log(">!");
-        break;
+        // break;
     x += 1;
 }
 
