@@ -1,9 +1,12 @@
 use crate::bytecode::{Chunk, Opcode, Value};
 
+use std::collections::HashMap;
+
 pub struct VM {
     ip: usize,
     stack: Vec<Value>,
     chunk: Chunk,
+    globals: HashMap<String, Value>,
 }
 
 impl VM {
@@ -12,6 +15,7 @@ impl VM {
             ip: 0,
             stack: Vec::new(),
             chunk,
+            globals: HashMap::new(),
         }
     }
 
@@ -20,19 +24,50 @@ impl VM {
             let instruction = self.read_byte();
 
             match Opcode::from(instruction) {
-                Opcode::OpReturn => return Ok(()),
-                Opcode::OpConstant => {
+                Opcode::Return => return Ok(()),
+                Opcode::Constant => {
                     let constant_index = self.read_byte() as usize;
                     let constant = self.chunk.constants[constant_index].clone();
                     self.stack.push(constant);
                 },
-                Opcode::OpAdd => self.binary_op(|a, b| a + b)?,
-                Opcode::OpSubtract => self.binary_op(|a, b| a - b)?,
-                Opcode::OpMultiply => self.binary_op(|a, b| a * b)?,
-                Opcode::OpDivide => self.binary_op(|a, b| a / b)?,
-                Opcode::OpNegate => {
+                Opcode::Add => self.binary_op(|a, b| a + b)?,
+                Opcode::Subtract => self.binary_op(|a, b| a - b)?,
+                Opcode::Multiply => self.binary_op(|a, b| a * b)?,
+                Opcode::Divide => self.binary_op(|a, b| a / b)?,
+                Opcode::Negate => {
                     let value = self.pop_number()?;
                     self.stack.push(Value::Number(-value));
+                },
+                Opcode::DefineGlobal => {
+                    let constant_index = self.read_byte() as usize;
+                    let name = match &self.chunk.constants[constant_index] {
+                        Value::String(s) => s.clone(),
+                        _ => return Err("Expected string as global name".to_string()),
+                    };
+                    let value = self.stack.pop().ok_or("Stack underflow for global definition".to_string())?;
+                    self.globals.insert(name, value);
+                },
+                Opcode::SetGlobal => {
+                    let constant_index = self.read_byte() as usize;
+                    let name = match &self.chunk.constants[constant_index] {
+                        Value::String(s) => s.clone(),
+                        _ => return Err("Expected string as global name".to_string()),
+                    };
+                    let value = self.stack.pop().ok_or("Stack underflow for global assignment".to_string())?;
+                    if self.globals.contains_key(&name) {
+                        self.globals.insert(name, value);
+                    } else {
+                        return Err(format!("Undefined variable '{}'", name));
+                    }
+                },
+                Opcode::GetGlobal => {
+                    let constant_index = self.read_byte() as usize;
+                    let name = match &self.chunk.constants[constant_index] {
+                        Value::String(s) => s.clone(),
+                        _ => return Err("Expected string as global name".to_string()),
+                    };
+                    let value = self.globals.get(&name).cloned().ok_or(format!("Undefined variable '{}'", name))?;
+                    self.stack.push(value);
                 },
             }
         }
@@ -65,13 +100,16 @@ impl VM {
 impl From<u8> for Opcode {
     fn from(byte: u8) -> Self {
         match byte {
-            0 => Opcode::OpConstant,
-            1 => Opcode::OpAdd,
-            2 => Opcode::OpSubtract,
-            3 => Opcode::OpMultiply,
-            4 => Opcode::OpDivide,
-            5 => Opcode::OpNegate,
-            6 => Opcode::OpReturn,
+            0 => Opcode::Constant,
+            1 => Opcode::Add,
+            2 => Opcode::Subtract,
+            3 => Opcode::Multiply,
+            4 => Opcode::Divide,
+            5 => Opcode::Negate,
+            6 => Opcode::Return,
+            7 => Opcode::DefineGlobal,
+            8 => Opcode::SetGlobal,
+            9 => Opcode::GetGlobal,
             _ => panic!("Invalid opcode"),
         }
     }

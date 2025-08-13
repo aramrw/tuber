@@ -1,11 +1,14 @@
 pub enum Opcode {
-    OpConstant,
-    OpAdd,
-    OpSubtract,
-    OpMultiply,
-    OpDivide,
-    OpNegate,
-    OpReturn,
+    Constant,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    Negate,
+    Return,
+    DefineGlobal,
+    SetGlobal,
+    GetGlobal,
 }
 
 #[derive(Debug, Clone)]
