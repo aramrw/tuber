@@ -1,4 +1,3 @@
-
 /// Paper Opcode
 use derive_more::Display;
 use num_derive::{FromPrimitive, ToPrimitive};
@@ -19,6 +18,7 @@ pub enum Opcode {
     Log,
     DefineGlobal16,
     GetGlobal16,
+    SetGlobal16,
     Jump,
     JumpIfFalse,
     Equal,

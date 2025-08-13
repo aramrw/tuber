@@ -1,9 +1,17 @@
 use crate::ast::*;
 use crate::bytecode::{Chunk, Opcode, PrimitiveValue};
+use std::collections::HashMap;
+
+#[derive(Clone)]
+struct Symbol {
+    name: String,
+    mutable: bool,
+}
 
 pub struct Compiler {
     pub chunk: Chunk,
     pub break_points: Vec<Vec<usize>>,
+    symbols: HashMap<String, Symbol>,
 }
 
 impl Compiler {
@@ -11,6 +19,7 @@ impl Compiler {
         Self {
             chunk: Chunk::new(),
             break_points: vec![],
+            symbols: HashMap::new(),
         }
     }
 
@@ -26,7 +35,17 @@ impl Compiler {
     fn compile_statement(&mut self, statement: Statement) -> Result<(), String> {
         match statement {
             Statement::Let(ls) => {
+                if self.symbols.contains_key(&ls.name.name) {
+                    return Err(format!("Variable '{}' is already declared.", ls.name.name));
+                }
+
                 self.compile_expression(ls.value)?;
+                let symbol = Symbol {
+                    name: ls.name.name.clone(),
+                    mutable: ls.mutable,
+                };
+                self.symbols.insert(ls.name.name.clone(), symbol);
+
                 let idx = self
                     .chunk
                     .add_constant(PrimitiveValue::String(ls.name.name));
@@ -57,6 +76,20 @@ impl Compiler {
                 self.chunk.write_u16(0);
             }
             Statement::Assignment(assign) => {
+                if let Some(symbol) = self.symbols.get(&assign.name.name) {
+                    if !symbol.mutable {
+                        return Err(format!(
+                            "Cannot assign to immutable variable '{}'.",
+                            assign.name.name
+                        ));
+                    }
+                } else {
+                    return Err(format!(
+                        "Cannot find value '{}' in this scope",
+                        assign.name.name
+                    ));
+                }
+
                 match assign.operator {
                     AssignmentOperator::Assign => {
                         self.compile_expression(assign.value)?;
@@ -64,7 +97,7 @@ impl Compiler {
                             .chunk
                             .add_constant(PrimitiveValue::String(assign.name.name));
                         if name_idx > 255 {
-                            self.chunk.write_byte(Opcode::SetGlobal as u8);
+                            self.chunk.write_byte(Opcode::SetGlobal16 as u8);
                             self.chunk.write_u16(name_idx as u16);
                         } else {
                             self.chunk.write_byte(Opcode::SetGlobal as u8);
@@ -84,7 +117,7 @@ impl Compiler {
                             .chunk
                             .add_constant(PrimitiveValue::String(assign.name.name));
                         if name_idx > 255 {
-                            self.chunk.write_byte(Opcode::SetGlobal as u8);
+                            self.chunk.write_byte(Opcode::SetGlobal16 as u8);
                             self.chunk.write_u16(name_idx as u16);
                         } else {
                             self.chunk.write_byte(Opcode::SetGlobal as u8);

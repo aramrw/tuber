@@ -1,4 +1,3 @@
-// src/parser.rs
 use logos::Logos;
 use miette::{NamedSource, SourceSpan};
 
@@ -14,6 +13,9 @@ use crate::ast::{
 pub enum PaperToken {
     #[token("let")]
     Let,
+
+    #[token("mut")]
+    Mut,
 
     /// ":"
     #[token(":")]
@@ -144,7 +146,7 @@ impl<'a> PaperParser<'a> {
         let condition = self.parse_expression()?;
         self.expect(PaperToken::VerticalBar)?;
         self.expect(PaperToken::Colon)?;
-        // allow a { after a while loops colon if they want 
+        // allow a { after a while loops colon if they want
         if self.expect(PaperToken::RightBrace).is_ok() {}
 
         let mut body = Vec::new();
@@ -276,6 +278,14 @@ impl<'a> PaperParser<'a> {
 
     fn parse_let_statement(&mut self) -> miette::Result<LetStatement, ParserError> {
         let (_, let_span) = self.expect(PaperToken::Let)?;
+
+        let mutable = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Mut) {
+            self.advance(); // consume 'mut'
+            true
+        } else {
+            false
+        };
+
         let (name_tok, name_span) = self.expect_identifier()?;
         let name = match name_tok {
             PaperToken::Ident(s) => s.clone(),
@@ -309,6 +319,7 @@ impl<'a> PaperParser<'a> {
             name: ident,
             value,
             span: combine_spans(let_span, *semi_span),
+            mutable,
         })
     }
 

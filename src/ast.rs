@@ -22,6 +22,7 @@ pub struct LetStatement {
     pub name: Identifier,
     pub value: Expression,
     pub span: SourceSpan,
+    pub mutable: bool,
 }
 
 #[derive(Debug, PartialEq, Clone)]

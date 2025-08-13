@@ -107,6 +107,22 @@ impl VM {
                     }
                 }
 
+                Opcode::SetGlobal16 => {
+                    let hi = self.read_byte() as u16;
+                    let lo = self.read_byte() as u16;
+                    let idx = ((hi << 8) | lo) as usize;
+                    let name = match &self.chunk.constants[idx] {
+                        PrimitiveValue::String(s) => s.clone(),
+                        _ => return Err("Expected string as global name".into()),
+                    };
+                    let val = self.stack.pop().ok_or("Stack underflow for set")?;
+                    if self.globals.contains_key(&name) {
+                        self.globals.insert(name, val);
+                    } else {
+                        return Err(format!("Undefined variable '{}'", name));
+                    }
+                }
+
                 Opcode::GetGlobal => {
                     let idx = self.read_byte() as usize;
                     let name = match &self.chunk.constants[idx] {
