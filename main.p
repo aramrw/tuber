@@ -1,10 +1,6 @@
 let x = 0;
 
-loop {
-    if x >= 50000: 
-        log(">!");
-        // break;
-    x += 1;
+while |x > 6|: {
+  x += 1;
 }
-
 log(x);

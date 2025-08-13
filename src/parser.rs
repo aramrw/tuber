@@ -6,6 +6,7 @@ use crate::ast::{
     AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator, BreakStatement,
     Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement, LetStatement,
     LogStatement, LoopStatement, NumberLiteral, Program, ReturnStatement, Statement, StringLiteral,
+    WhileStatement,
 };
 
 #[derive(Logos, Debug, PartialEq, Clone)]
@@ -14,8 +15,12 @@ pub enum PaperToken {
     #[token("let")]
     Let,
 
+    /// ":"
     #[token(":")]
     Colon,
+
+    #[token("|")]
+    VerticalBar,
 
     #[token("==")]
     EqEq,
@@ -35,24 +40,33 @@ pub enum PaperToken {
     Geq,
     #[token(";")]
     Semicolon,
+
     #[token("(")]
     LeftParenthesis,
     #[token(")")]
     RightParenthesis,
+
     #[token(",")]
     Comma,
+
     #[token("{")]
     LeftBrace,
     #[token("}")]
     RightBrace,
+
     #[token("loop")]
     Loop,
+
     #[token("if")]
     If,
     #[token("else")]
     Else,
+
     #[token("->")]
     Return,
+
+    #[token("while")]
+    While,
 
     #[regex(r#""([^"]*)""#, |lex| lex.slice()[1..lex.slice().len() - 1].to_string())]
     String(String),
@@ -124,6 +138,31 @@ pub struct PaperParser<'a> {
 }
 
 impl<'a> PaperParser<'a> {
+    fn parse_while_statement(&mut self) -> miette::Result<Statement, ParserError> {
+        let (_, while_span) = self.expect(PaperToken::While)?;
+        self.expect(PaperToken::VerticalBar)?;
+        let condition = self.parse_expression()?;
+        self.expect(PaperToken::VerticalBar)?;
+        self.expect(PaperToken::Colon)?;
+        // allow a { after a while loops colon if they want 
+        if self.expect(PaperToken::RightBrace).is_ok() {}
+
+        let mut body = Vec::new();
+        while !self
+            .peek()
+            .map_or(true, |(t, _)| *t == PaperToken::RightBrace)
+        {
+            body.push(self.parse_statement()?);
+        }
+        let (_, end_span) = self.expect(PaperToken::RightBrace)?;
+
+        Ok(Statement::While(WhileStatement {
+            condition,
+            body,
+            span: combine_spans(while_span, end_span),
+        }))
+    }
+
     pub fn new(
         tokens: &'a [(PaperToken, SourceSpan)],
         source: &'a str,
@@ -156,7 +195,11 @@ impl<'a> PaperParser<'a> {
 
     fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {
         match self.peek() {
+            Some((PaperToken::Return, _)) => Ok(Statement::Return(self.parse_return_statement()?)),
+            Some((PaperToken::Break, _)) => Ok(Statement::Break(self.parse_break_statement()?)),
+            Some((PaperToken::Let, _)) => Ok(Statement::Let(self.parse_let_statement()?)),
             Some((PaperToken::If, _)) => Ok(Statement::If(self.parse_if_statement()?)),
+            Some((PaperToken::While, _)) => self.parse_while_statement(),
             Some((PaperToken::Log, _)) => {
                 let (_, log_span) = self.expect(PaperToken::Log)?;
                 self.expect(PaperToken::LeftParenthesis)?;
@@ -168,10 +211,7 @@ impl<'a> PaperParser<'a> {
                     span: combine_spans(log_span, semi_span),
                 }))
             }
-            Some((PaperToken::Break, _)) => Ok(Statement::Break(self.parse_break_statement()?)),
-            Some((PaperToken::Let, _)) => Ok(Statement::Let(self.parse_let_statement()?)),
             Some((PaperToken::Loop, _)) => Ok(Statement::Loop(self.parse_loop_statement()?)),
-            Some((PaperToken::Return, _)) => Ok(Statement::Return(self.parse_return_statement()?)),
             Some((PaperToken::Ident(_), _)) => {
                 if let Some((next_tok, _)) = self.tokens.get(self.current + 1) {
                     if *next_tok == PaperToken::Assign || *next_tok == PaperToken::PlusAssign {

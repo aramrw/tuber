@@ -27,7 +27,9 @@ impl Compiler {
         match statement {
             Statement::Let(ls) => {
                 self.compile_expression(ls.value)?;
-                let idx = self.chunk.add_constant(PrimitiveValue::String(ls.name.name));
+                let idx = self
+                    .chunk
+                    .add_constant(PrimitiveValue::String(ls.name.name));
                 if idx > 255 {
                     self.chunk.write_byte(Opcode::DefineGlobal16 as u8);
                     self.chunk.write_u16(idx as u16);
@@ -58,7 +60,9 @@ impl Compiler {
                 match assign.operator {
                     AssignmentOperator::Assign => {
                         self.compile_expression(assign.value)?;
-                        let name_idx = self.chunk.add_constant(PrimitiveValue::String(assign.name.name));
+                        let name_idx = self
+                            .chunk
+                            .add_constant(PrimitiveValue::String(assign.name.name));
                         if name_idx > 255 {
                             self.chunk.write_byte(Opcode::SetGlobal as u8);
                             self.chunk.write_u16(name_idx as u16);
@@ -76,7 +80,9 @@ impl Compiler {
                         // add
                         self.chunk.write_byte(Opcode::Add as u8);
                         // store
-                        let name_idx = self.chunk.add_constant(PrimitiveValue::String(assign.name.name));
+                        let name_idx = self
+                            .chunk
+                            .add_constant(PrimitiveValue::String(assign.name.name));
                         if name_idx > 255 {
                             self.chunk.write_byte(Opcode::SetGlobal as u8);
                             self.chunk.write_u16(name_idx as u16);
@@ -134,6 +140,34 @@ impl Compiler {
                 self.compile_expression(expr)?;
             }
 
+            Statement::While(while_stmt) => {
+                // 1. Mark where the loop starts, so we can jump back to it.
+                let loop_start = self.chunk.code.len();
+
+                // 2. Compile the condition.
+                self.compile_expression(while_stmt.condition)?;
+
+                // 3. Jump out of the loop if the condition is false.
+                // We emit a placeholder and will patch the address later.
+                self.chunk.write_byte(Opcode::JumpIfFalse as u8);
+                let exit_jump_placeholder = self.chunk.code.len();
+                self.chunk.write_u16(0);
+
+                // 4. Compile the body of the loop.
+                for s in while_stmt.body {
+                    self.compile_statement(s)?;
+                }
+
+                // 5. At the end of the body, jump back to the start to re-evaluate the condition.
+                self.chunk.write_byte(Opcode::Jump as u8);
+                self.chunk.write_u16(loop_start as u16);
+
+                // 6. Patch the exit jump to point to the instruction right after the loop.
+                let after_loop = self.chunk.code.len() as u16;
+                self.chunk.code[exit_jump_placeholder] = (after_loop >> 8) as u8;
+                self.chunk.code[exit_jump_placeholder + 1] = (after_loop & 0xFF) as u8;
+            }
+
             // In compile_statement for Statement::Loop
             Statement::Loop(loop_stmt) => {
                 self.break_points.push(Vec::new()); // Start tracking breaks for this loop
@@ -183,7 +217,9 @@ impl Compiler {
     fn compile_expression(&mut self, expression: Expression) -> Result<(), String> {
         match expression {
             Expression::NumberLiteral(n) => {
-                let idx = self.chunk.add_constant(PrimitiveValue::Number(n.value as f64));
+                let idx = self
+                    .chunk
+                    .add_constant(PrimitiveValue::Number(n.value as f64));
                 if idx > 255 {
                     self.chunk.write_byte(Opcode::Constant16 as u8);
                     self.chunk.write_u16(idx as u16);

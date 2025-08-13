@@ -25,6 +25,13 @@ pub struct LetStatement {
 }
 
 #[derive(Debug, PartialEq, Clone)]
+pub struct WhileStatement {
+    pub condition: Expression,
+    pub body: Vec<Statement>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
 pub struct AssignmentStatement {
     pub name: Identifier,
     pub operator: AssignmentOperator,
@@ -67,6 +74,7 @@ pub enum Statement {
     If(IfStatement),
     Log(LogStatement),
     Break(BreakStatement),
+    While(WhileStatement),
 }
 
 impl Statement {
@@ -80,6 +88,7 @@ impl Statement {
             Statement::If(s) => s.span,
             Statement::Log(s) => s.span,
             Statement::Break(s) => s.span,
+            Statement::While(s) => s.span,
         }
     }
 }
