@@ -17,6 +17,7 @@ pub enum Opcode {
     Log,
     DefineGlobal16,
     GetGlobal16,
+    Jump
 }
 
 #[derive(Debug, Clone)]

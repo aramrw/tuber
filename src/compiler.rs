@@ -1,4 +1,4 @@
-use crate::ast::{Expression, Program, Statement};
+use crate::ast::{Expression, Identifier, Program, Statement};
 use crate::bytecode::{Chunk, Opcode, Value};
 
 pub struct Compiler {
@@ -41,9 +41,21 @@ impl Compiler {
                     self.chunk.write_byte(name_constant_index as u8);
                 }
             }
-            Statement::Log(log_stmt) => {
-                self.compile_expression(log_stmt.expression)?;
-                self.chunk.write_byte(Opcode::Log as u8);
+            Statement::Loop(loop_stmt) => {
+                // 1. Before compiling the body, record the current position in the bytecode.
+                //    This is the address we'll jump back to.
+                let loop_start = self.chunk.code.len();
+
+                for statement in loop_stmt.body {
+                    self.compile_statement(statement)?;
+                }
+
+                // 3. Emit the jump instruction.
+                self.chunk.write_byte(Opcode::Jump as u8);
+
+                // 4. Emit the 16-bit address of the loop's start as the operand for Jump.
+                //    We cast to u16, assuming a program's bytecode won't exceed 65,535 bytes.
+                self.chunk.write_u16(loop_start as u16);
             }
         }
         Ok(())
@@ -64,6 +76,29 @@ impl Compiler {
                     self.chunk.write_byte(Opcode::Constant as u8);
                     self.chunk.write_byte(constant_index as u8);
                 }
+            }
+            Expression::FunctionCall(call_expr) => {
+                // We're treating `log` as a special, "native" function for now.
+                // First, check if the thing being called is the `log` identifier.
+                if let Expression::Identifier(Identifier { name, .. }) = &*call_expr.callee {
+                    if name == "log" {
+                        // It's a call to log(). Check that it has exactly one argument.
+                        if call_expr.arguments.len() != 1 {
+                            return Err("log() expects exactly one argument.".to_string());
+                        }
+
+                        // Compile the single argument. This will leave its value on the stack.
+                        self.compile_expression(call_expr.arguments[0].clone())?;
+
+                        // Emit the `Log` opcode, which tells the VM to pop the value and print it.
+                        self.chunk.write_byte(Opcode::Log as u8);
+
+                        return Ok(());
+                    }
+                }
+
+                // If the function is not `log`, we don't know how to call it yet.
+                return Err("Can only call the built-in 'log' function for now.".to_string());
             }
             Expression::StringLiteral(s) => {
                 let constant_index = self.chunk.add_constant(Value::String(s.value));

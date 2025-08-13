@@ -6,10 +6,18 @@ pub struct Program {
 }
 
 #[derive(Debug, PartialEq, Clone)]
+pub struct LoopStatement {
+    // The statement to be executed repeatedly.
+    pub body: Vec<Statement>,
+    pub span: SourceSpan,
+}
+
+/// [Statement]s are (an action to be performed) rather than an [Expression] (something that evaluates to a value).
+#[derive(Debug, PartialEq, Clone)]
 pub enum Statement {
     Let(LetStatement),
     Expression(Expression),
-    Log(LogStatement),
+    Loop(LoopStatement),
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -25,12 +33,24 @@ pub struct LetStatement {
     pub span: SourceSpan,
 }
 
+// This is the new struct
+#[derive(Debug, PartialEq, Clone)]
+pub struct FunctionCallExpression {
+    /// The expression being called. Often an Identifier, but could be another call.
+    pub callee: Box<Expression>,
+    /// The list of arguments passed to the call.
+    pub arguments: Vec<Expression>,
+    /// The source span for error reporting, from the callee to the closing ')'.
+    pub span: SourceSpan,
+}
+
 #[derive(Debug, PartialEq, Clone)]
 pub enum Expression {
     Binary(BinaryExpression),
     Identifier(Identifier),
     NumberLiteral(NumberLiteral),
     StringLiteral(StringLiteral),
+    FunctionCall(FunctionCallExpression)
 }
 
 #[derive(Debug, PartialEq, Clone)]

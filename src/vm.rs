@@ -145,8 +145,20 @@ impl VM {
                         .ok_or("Stack underflow for Log operation".to_string())?;
                     println!("{}", value);
                 }
+                Opcode::Jump => {
+                    // 1. Read the 16-bit address that follows the Jump instruction.
+                    let address = self.read_u16() as usize;
+                    // 2. Directly set the instruction pointer to the new address.
+                    self.ip = address;
+                }
             }
         }
+    }
+
+    fn read_u16(&mut self) -> u16 {
+        let high = self.read_byte() as u16;
+        let low = self.read_byte() as u16;
+        (high << 8) | low
     }
 
     fn read_byte(&mut self) -> u8 {

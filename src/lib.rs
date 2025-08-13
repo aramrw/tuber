@@ -3,15 +3,14 @@ use miette::{Diagnostic, SourceSpan};
 use thiserror::Error;
 
 mod ast;
-mod parser;
 mod bytecode;
 mod compiler;
+mod parser;
 mod vm;
 
 pub use crate::bytecode::{Chunk, Opcode, Value};
 pub use crate::compiler::Compiler;
 pub use crate::vm::VM;
-
 
 pub use crate::ast::Program;
 pub use crate::parser::{PaperParser, ParserError};
@@ -46,10 +45,14 @@ pub enum PaperToken {
     #[token(";")]
     Semicolon,
 
-    #[token("log")]
-    Log,
+    #[token("(")]
+    LeftParenthesis,
 
-    
+    #[token(")")]
+    RightParenthesis,
+
+    #[token(",")]
+    Comma,
 
     #[regex("[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
     Ident(String),
@@ -59,6 +62,15 @@ pub enum PaperToken {
 
     #[regex(r#""([^"]*)""#, |lex| lex.slice()[1..lex.slice().len() - 1].to_string())]
     String(String),
+
+    #[token("loop")]
+    Loop,
+
+    /// added because of loop
+    #[token("{")]
+    LeftBrace,
+    #[token("}")]
+    RightBrace,
 }
 
 #[derive(Error, Debug, Diagnostic)]
