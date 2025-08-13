@@ -23,6 +23,13 @@ pub enum Expression {
     Binary(BinaryExpression),
     Identifier(Identifier),
     NumberLiteral(NumberLiteral),
+    StringLiteral(StringLiteral),
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct StringLiteral {
+    pub value: String,
+    pub span: SourceSpan,
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -36,6 +43,10 @@ pub struct BinaryExpression {
 #[derive(Debug, PartialEq, Clone)]
 pub enum BinaryOperator {
     Plus,
+    EqEq,
+    BangEq,
+    Lt,
+    Gt,
 }
 
 #[derive(Debug, PartialEq, Clone)]

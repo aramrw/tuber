@@ -1,2 +1,1 @@
-let x = 10 + 20;
-let y = x;
+let hello = "world";

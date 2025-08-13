@@ -1,5 +1,5 @@
 use clap::Parser;
-use paper::{lex, Parser, Program};
+use paper::{lex, PaperParser, Program};
 use std::fs;
 use std::path::PathBuf;
 
@@ -18,7 +18,7 @@ fn main() -> miette::Result<()> {
         .map_err(|e| miette::miette!("Failed to read file {}: {}", args.file.display(), e))?;
 
     let tokens = lex(&input)?;
-    let mut parser = Parser::new(&tokens);
+    let mut parser = PaperParser::new(&tokens);
     let program = parser.parse_program()?;
 
     println!("AST: {:#?}", program);

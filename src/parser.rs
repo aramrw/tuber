@@ -1,13 +1,13 @@
 use miette::{Diagnostic, SourceSpan};
 use thiserror::Error;
 
+use crate::PaperToken;
 use crate::ast::{
     BinaryExpression, BinaryOperator, Expression, Identifier, LetStatement, NumberLiteral, Program,
-    Statement,
+    Statement, StringLiteral,
 };
-use crate::PaperToken;
 
-pub struct Parser<'a> {
+pub struct PaperParser<'a> {
     tokens: &'a [(PaperToken, SourceSpan)],
     current: usize,
 }
@@ -56,12 +56,9 @@ pub enum ParserError {
     },
 }
 
-impl<'a> Parser<'a> {
+impl<'a> PaperParser<'a> {
     pub fn new(tokens: &'a [(PaperToken, SourceSpan)]) -> Self {
-        Parser {
-            tokens,
-            current: 0,
-        }
+        PaperParser { tokens, current: 0 }
     }
 
     pub fn parse_program(&mut self) -> miette::Result<Program, ParserError> {
@@ -86,9 +83,9 @@ impl<'a> Parser<'a> {
         let name = Identifier {
             name: match name_token {
                 PaperToken::Ident(s) => s.clone(),
-                _ => unreachable!(), 
+                _ => unreachable!(),
             },
-            span: *name_span,
+            span: name_span,
         };
 
         self.expect(PaperToken::Assign)?;
@@ -106,10 +103,52 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expression(&mut self) -> miette::Result<Expression, ParserError> {
-        self.parse_binary_expression()
+        self.parse_equality_expression()
     }
 
-    fn parse_binary_expression(&mut self) -> miette::Result<Expression, ParserError> {
+    fn parse_equality_expression(&mut self) -> miette::Result<Expression, ParserError> {
+        let mut expr = self.parse_comparison_expression()?;
+
+        while let Some((PaperToken::EqEq, _op_span)) | Some((PaperToken::BangEq, _op_span)) = self.peek() {
+            let operator = match self.advance() {
+                Some((PaperToken::EqEq, _)) => BinaryOperator::EqEq,
+                Some((PaperToken::BangEq, _)) => BinaryOperator::BangEq,
+                _ => unreachable!(), // Handled by peek
+            };
+            let right = self.parse_comparison_expression()?;
+            let span = combine_spans(expr.span(), right.span());
+            expr = Expression::Binary(BinaryExpression {
+                left: Box::new(expr),
+                operator,
+                right: Box::new(right),
+                span,
+            });
+        }
+        Ok(expr)
+    }
+
+    fn parse_comparison_expression(&mut self) -> miette::Result<Expression, ParserError> {
+        let mut expr = self.parse_addition_expression()?;
+
+        while let Some((PaperToken::Lt, _op_span)) | Some((PaperToken::Gt, _op_span)) = self.peek() {
+            let operator = match self.advance() {
+                Some((PaperToken::Lt, _)) => BinaryOperator::Lt,
+                Some((PaperToken::Gt, _)) => BinaryOperator::Gt,
+                _ => unreachable!(), // Handled by peek
+            };
+            let right = self.parse_addition_expression()?;
+            let span = combine_spans(expr.span(), right.span());
+            expr = Expression::Binary(BinaryExpression {
+                left: Box::new(expr),
+                operator,
+                right: Box::new(right),
+                span,
+            });
+        }
+        Ok(expr)
+    }
+
+    fn parse_addition_expression(&mut self) -> miette::Result<Expression, ParserError> {
         let mut expr = self.parse_primary_expression()?;
 
         while let Some((PaperToken::Plus, _op_span)) = self.peek() {
@@ -131,12 +170,70 @@ impl<'a> Parser<'a> {
 
     fn parse_primary_expression(&mut self) -> miette::Result<Expression, ParserError> {
         let current_span_for_error = self.current_span();
-        let (token, span) = self.advance().ok_or_else(|| ParserError::UnexpectedEndOfInput { span: current_span_for_error })?;
+        let (token, span) = self
+            .advance()
+            .ok_or_else(|| ParserError::UnexpectedEndOfInput {
+                span: current_span_for_error,
+            })?;
 
         match token {
-            PaperToken::Number(value) => Ok(Expression::NumberLiteral(NumberLiteral { value: *value, span: *span })),
-            PaperToken::Ident(name) => Ok(Expression::Identifier(Identifier { name: name.clone(), span: *span })),
-            _ => Err(ParserError::UnexpectedToken { found: token.clone(), expected: None, span: *span }),
+            PaperToken::Number(value) => Ok(Expression::NumberLiteral(NumberLiteral {
+                value: value.clone(),
+                span: span.clone(),
+            })),
+            PaperToken::Ident(name) => Ok(Expression::Identifier(Identifier {
+                name: name.clone(),
+                span: span.clone(),
+            })),
+            PaperToken::Quote => {
+                let open_quote_span = span.clone();
+
+                // Consume the opening quote
+                // The token and span are already consumed by the match statement
+
+                let (string_token, string_span) = match self.advance() {
+                    Some(t) => t,
+                    None => return Err(ParserError::UnexpectedEndOfInput {
+                        span: self.current_span(),
+                    }),
+                };
+
+                let string_value = match string_token {
+                    PaperToken::String(s) => s.clone(),
+                    _ => {
+                        return Err(ParserError::UnexpectedToken {
+                            found: string_token.clone(),
+                            expected: Some(PaperToken::String("".to_string())),
+                            span: string_span.clone(),
+                        });
+                    }
+                };
+
+                let (close_quote_token, close_quote_span) = match self.advance() {
+                    Some(t) => t,
+                    None => return Err(ParserError::UnexpectedEndOfInput {
+                        span: self.current_span(),
+                    }),
+                };
+
+                if *close_quote_token != PaperToken::Quote {
+                    return Err(ParserError::UnexpectedToken {
+                        found: close_quote_token.clone(),
+                        expected: Some(PaperToken::Quote),
+                        span: close_quote_span.clone(),
+                    });
+                }
+
+                Ok(Expression::StringLiteral(StringLiteral {
+                    value: string_value,
+                    span: combine_spans(open_quote_span.clone(), close_quote_span.clone()),
+                }))
+            },
+            _ => Err(ParserError::UnexpectedToken {
+                found: token.clone(),
+                expected: None,
+                span: span.clone(),
+            }),
         }
     }
 
@@ -155,22 +252,56 @@ impl<'a> Parser<'a> {
         self.current >= self.tokens.len()
     }
 
-    fn expect(&mut self, expected_token: PaperToken) -> miette::Result<(PaperToken, SourceSpan), ParserError> {
+    fn expect(
+        &mut self,
+        expected_token: PaperToken,
+    ) -> miette::Result<(PaperToken, SourceSpan), ParserError> {
         let current_span_for_error = self.current_span();
-        let next_token_tuple = self.advance().ok_or_else(|| ParserError::UnexpectedEndOfInput { span: current_span_for_error })?;
+        let next_token_tuple = self
+            .advance()
+            .ok_or_else(|| ParserError::UnexpectedEndOfInput {
+                span: current_span_for_error,
+            })?;
         if next_token_tuple.0 == expected_token {
             Ok((next_token_tuple.0.clone(), next_token_tuple.1))
         } else {
-            Err(ParserError::UnexpectedToken { found: next_token_tuple.0.clone(), expected: Some(expected_token), span: next_token_tuple.1 })
+            Err(ParserError::UnexpectedToken {
+                found: next_token_tuple.0.clone(),
+                expected: Some(expected_token),
+                span: next_token_tuple.1,
+            })
         }
     }
 
     fn expect_identifier(&mut self) -> miette::Result<(PaperToken, SourceSpan), ParserError> {
         let current_span_for_error = self.current_span();
-        let next_token_tuple = self.advance().ok_or_else(|| ParserError::UnexpectedEndOfInput { span: current_span_for_error })?;
+        let next_token_tuple = self
+            .advance()
+            .ok_or_else(|| ParserError::UnexpectedEndOfInput {
+                span: current_span_for_error,
+            })?;
         match next_token_tuple.0 {
             PaperToken::Ident(_) => Ok((next_token_tuple.0.clone(), next_token_tuple.1)),
-            _ => Err(ParserError::ExpectedIdentifier { span: next_token_tuple.1 }),
+            _ => Err(ParserError::ExpectedIdentifier {
+                span: next_token_tuple.1,
+            }),
+        }
+    }
+
+    fn expect_string_token(&mut self) -> miette::Result<(PaperToken, SourceSpan), ParserError> {
+        let current_span_for_error = self.current_span();
+        let next_token_tuple = self
+            .advance()
+            .ok_or_else(|| ParserError::UnexpectedEndOfInput {
+                span: current_span_for_error,
+            })?;
+        match next_token_tuple.0 {
+            PaperToken::String(_) => Ok((next_token_tuple.0.clone(), next_token_tuple.1)),
+            _ => Err(ParserError::UnexpectedToken {
+                found: next_token_tuple.0.clone(),
+                expected: Some(PaperToken::String("".to_string())),
+                span: next_token_tuple.1,
+            }),
         }
     }
 
@@ -191,102 +322,7 @@ impl Expression {
             Expression::Binary(expr) => expr.span,
             Expression::Identifier(ident) => ident.span,
             Expression::NumberLiteral(num) => num.span,
-        }
-    }
-}
-
-fn combine_spans(span1: SourceSpan, span2: SourceSpan) -> SourceSpan {
-    let start = span1.offset();
-    let end = span2.offset() + span2.len();
-    SourceSpan::from((start, end - start))
-}
-
-    fn parse_expression(&mut self) -> miette::Result<Expression, ParserError> {
-        self.parse_binary_expression()
-    }
-
-    fn parse_binary_expression(&mut self) -> miette::Result<Expression, ParserError> {
-        let mut expr = self.parse_primary_expression()?;
-
-        while let Some((PaperToken::Plus, _op_span)) = self.peek() {
-            let operator = match self.advance() {
-                Some((PaperToken::Plus, _)) => BinaryOperator::Plus,
-                _ => unreachable!(), // Handled by peek
-            };
-            let right = self.parse_primary_expression()?;
-            let span = combine_spans(expr.span(), right.span());
-            expr = Expression::Binary(BinaryExpression {
-                left: Box::new(expr),
-                operator,
-                right: Box::new(right),
-                span,
-            });
-        }
-        Ok(expr)
-    }
-
-    fn parse_primary_expression(&mut self) -> miette::Result<Expression, ParserError> {
-        let current_span_for_error = self.current_span();
-        let (token, span) = self.advance().ok_or_else(|| ParserError::UnexpectedEndOfInput { span: current_span_for_error })?;
-
-        match token {
-            PaperToken::Number(value) => Ok(Expression::NumberLiteral(NumberLiteral { value: *value, span: *span })),
-            PaperToken::Ident(name) => Ok(Expression::Identifier(Identifier { name: name.clone(), span: *span })),
-            _ => Err(ParserError::UnexpectedToken { found: token.clone(), expected: None, span: *span }),
-        }
-    }
-
-    fn peek(&self) -> Option<&(PaperToken, SourceSpan)> {
-        self.tokens.get(self.current)
-    }
-
-    fn advance(&mut self) -> Option<&(PaperToken, SourceSpan)> {
-        if !self.is_at_end() {
-            self.current += 1;
-        }
-        self.tokens.get(self.current - 1)
-    }
-
-    fn is_at_end(&self) -> bool {
-        self.current >= self.tokens.len()
-    }
-
-    fn expect(&mut self, expected_token: PaperToken) -> miette::Result<(PaperToken, SourceSpan), ParserError> {
-        let current_span_for_error = self.current_span();
-        let next_token_tuple = self.advance().ok_or_else(|| ParserError::UnexpectedEndOfInput { span: current_span_for_error })?;
-        if next_token_tuple.0 == expected_token {
-            Ok((next_token_tuple.0.clone(), next_token_tuple.1))
-        } else {
-            Err(ParserError::UnexpectedToken { found: next_token_tuple.0.clone(), expected: Some(expected_token), span: next_token_tuple.1 })
-        }
-    }
-
-    fn expect_identifier(&mut self) -> miette::Result<(PaperToken, SourceSpan), ParserError> {
-        let current_span_for_error = self.current_span();
-        let next_token_tuple = self.advance().ok_or_else(|| ParserError::UnexpectedEndOfInput { span: current_span_for_error })?;
-        match next_token_tuple.0 {
-            PaperToken::Ident(_) => Ok((next_token_tuple.0.clone(), next_token_tuple.1)),
-            _ => Err(ParserError::ExpectedIdentifier { span: next_token_tuple.1 }),
-        }
-    }
-
-    fn current_span(&self) -> SourceSpan {
-        if self.tokens.is_empty() {
-            SourceSpan::from((0, 0)) // Default span if no tokens at all
-        } else if self.is_at_end() {
-            self.tokens.last().unwrap().1 // Span of the last token
-        } else {
-            self.tokens[self.current].1 // Span of the current token
-        }
-    }
-}
-
-impl Expression {
-    fn span(&self) -> SourceSpan {
-        match self {
-            Expression::Binary(expr) => expr.span,
-            Expression::Identifier(ident) => ident.span,
-            Expression::NumberLiteral(num) => num.span,
+            Expression::StringLiteral(s) => s.span,
         }
     }
 }

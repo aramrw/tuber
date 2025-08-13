@@ -1,0 +1,3 @@
+Before every response that has to do with the project, re-read the specified file. Never rely on memory; always update caches and memory with up-to-date hydrated info. Keep responses short unless asked to elaborate.
+Also, **BEFORE** and **AFTER** every single change, run `cargo check`.
+If you detect the previous thing you did was the same as the thing you're going to do again, try to re-read the file and do cargo check. Getting an up-to-date of the current file you're working on is important so you don't fail search and replace for example.

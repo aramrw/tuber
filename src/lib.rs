@@ -6,14 +6,13 @@ mod ast;
 mod parser;
 
 pub use crate::ast::Program;
-pub use crate::parser::{Parser, ParserError};
+pub use crate::parser::{PaperParser, ParserError};
 
 /// Tokens reserved for the compiler
 #[derive(Logos, Debug, PartialEq, Clone)]
-#[logos(skip r"[ \t\n\f\r]+")] 
+#[logos(skip r"[ \t\n\f\r]+")]
+
 pub enum PaperToken {
-
-
     /// Defines something new
     #[token("let")]
     Let,
@@ -24,14 +23,32 @@ pub enum PaperToken {
     #[token("+")]
     Plus,
 
+    #[token("==")]
+    EqEq,
+
+    #[token("!=")]
+    BangEq,
+
+    #[token("<")]
+    Lt,
+
+    #[token(">")]
+    Gt,
+
     #[token(";")]
     Semicolon,
+
+    #[token("\"")]
+    Quote,
 
     #[regex("[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
     Ident(String),
 
     #[regex("[0-9]+", |lex| lex.slice().parse().ok())]
     Number(i64),
+
+    #[regex(r#""[^"]*""#, |lex| lex.slice()[1..lex.slice().len() - 1].to_string())]
+    String(String),
 }
 
 #[derive(Error, Debug, Diagnostic)]
@@ -54,9 +71,7 @@ pub fn lex(input: &str) -> Result<Vec<(PaperToken, SourceSpan)>, LexerError> {
         match token_result {
             Ok(paper_token) => tokens.push((paper_token, span.into())),
             Err(_) => {
-                return Err(LexerError::InvalidToken {
-                    span: span.into(),
-                });
+                return Err(LexerError::InvalidToken { span: span.into() });
             }
         }
     }
@@ -79,19 +94,17 @@ mod tests {
             tokens,
             vec![
                 (PaperToken::Let, SourceSpan::from((0, 3))),
-                (PaperToken::Ident("x".to_string()), SourceSpan::from((4, 1))),
-                (PaperToken::Assign, SourceSpan::from((6, 1))),
-                (PaperToken::Number(10), SourceSpan::from((8, 2))),
-                (PaperToken::Plus, SourceSpan::from((11, 1))),
-                (PaperToken::Number(20), SourceSpan::from((13, 2))),
-                (PaperToken::Semicolon, SourceSpan::from((15, 1))),
-                (PaperToken::Let, SourceSpan::from((17, 3))),
-                (PaperToken::Ident("y".to_string()), SourceSpan::from((21, 1))),
-                (PaperToken::Assign, SourceSpan::from((23, 1))),
-                (PaperToken::Ident("x".to_string()), SourceSpan::from((25, 1))),
-                (PaperToken::Semicolon, SourceSpan::from((26, 1))),
+                (
+                    PaperToken::Ident("hello".to_string()),
+                    SourceSpan::from((4, 5))
+                ),
+                (PaperToken::Assign, SourceSpan::from((10, 1))),
+                (
+                    PaperToken::String("world".to_string()),
+                    SourceSpan::from((12, 7))
+                ),
+                (PaperToken::Semicolon, SourceSpan::from((19, 1))),
             ]
         );
     }
 }
-
