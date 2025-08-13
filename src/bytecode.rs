@@ -41,3 +41,14 @@ impl Chunk {
         (self.constants.len() - 1) as u8 // Return the index of the constant
     }
 }
+
+use std::fmt;
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Value::Number(n) => write!(f, "{}", n),
+            Value::String(s) => write!(f, "{}", s),
+        }
+    }
+}

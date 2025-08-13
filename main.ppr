@@ -1,4 +1,5 @@
 let hello = "world";
 log hello;
+
 log "Hello from Paper!";
-log 123 + 456;
+log 10 + 20;

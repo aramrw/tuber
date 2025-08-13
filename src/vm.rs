@@ -71,7 +71,7 @@ impl VM {
                 },
                 Opcode::Log => {
                     let value = self.stack.pop().ok_or("Stack underflow for Log operation".to_string())?;
-                    println!("{:?}", value);
+                    println!("{}", value);
                 },
             }
         }
