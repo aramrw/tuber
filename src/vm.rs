@@ -1,5 +1,5 @@
-use crate::bytecode::{Function, Opcode, PrimitiveValue};
 use crate::SOURCE_CONTEXT;
+use crate::bytecode::{Function, Opcode, PrimitiveValue};
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use num_traits::FromPrimitive;
 use std::collections::HashMap;
@@ -59,6 +59,10 @@ pub enum RuntimeError {
 }
 
 impl VM {
+    fn is_falsey(&self, value: &PrimitiveValue) -> bool {
+        matches!(value, PrimitiveValue::Null | PrimitiveValue::Boolean(false))
+    }
+
     pub fn new(function: Box<Function>) -> Self {
         let mut stack = Vec::with_capacity(256);
         stack.push(PrimitiveValue::Function(function.clone()));
@@ -86,7 +90,13 @@ impl VM {
     fn get_context(&self) -> (NamedSource<String>, SourceSpan) {
         let frame = self.frames.last().unwrap();
         // The IP points to the *next* instruction, so get the span of the one we just executed.
-        let span = frame.function.chunk.spans.get(frame.ip - 1).cloned().unwrap_or_else(|| (0, 0).into());
+        let span = frame
+            .function
+            .chunk
+            .spans
+            .get(frame.ip - 1)
+            .cloned()
+            .unwrap_or_else(|| (0, 0).into());
         let context = SOURCE_CONTEXT.read();
         let src = if let Some(ctx) = context.as_ref() {
             NamedSource::new(&ctx.file_name, ctx.source.clone())
@@ -104,7 +114,11 @@ impl VM {
 
             let opcode = Opcode::from_u8(instruction).ok_or_else(|| {
                 let (src, span) = self.get_context();
-                self.error(RuntimeError::InvalidOpcode { opcode: instruction, src, span })
+                self.error(RuntimeError::InvalidOpcode {
+                    opcode: instruction,
+                    src,
+                    span,
+                })
             })?;
 
             match opcode {
@@ -121,7 +135,7 @@ impl VM {
                                     function.arity, arg_count
                                 ),
                                 src,
-                                span
+                                span,
                             }));
                         }
                         let new_frame = CallFrame {
@@ -142,7 +156,11 @@ impl VM {
                 Opcode::Pop => {
                     self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError{ message: "Stack underflow on Pop".into(), src, span})
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow on Pop".into(),
+                            src,
+                            span,
+                        })
                     })?;
                 }
                 Opcode::GetLocal => {
@@ -165,7 +183,11 @@ impl VM {
                         .last()
                         .ok_or_else(|| {
                             let (src, span) = self.get_context();
-                            self.error(RuntimeError::GeneralError{ message: "Stack underflow on SetLocal".into(), src, span})
+                            self.error(RuntimeError::GeneralError {
+                                message: "Stack underflow on SetLocal".into(),
+                                src,
+                                span,
+                            })
                         })?
                         .clone();
                     self.stack[frame.stack_start + slot] = val;
@@ -178,7 +200,11 @@ impl VM {
                         .last()
                         .ok_or_else(|| {
                             let (src, span) = self.get_context();
-                            self.error(RuntimeError::GeneralError{ message: "Stack underflow on SetLocal16".into(), src, span})
+                            self.error(RuntimeError::GeneralError {
+                                message: "Stack underflow on SetLocal16".into(),
+                                src,
+                                span,
+                            })
                         })?
                         .clone();
                     self.stack[frame.stack_start + slot] = val;
@@ -186,7 +212,11 @@ impl VM {
                 Opcode::Return => {
                     let return_value = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError{ message: "Stack underflow on return".into(), src, span})
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow on return".into(),
+                            src,
+                            span,
+                        })
                     })?;
                     let frame = self.frames.pop().unwrap();
                     if self.frames.is_empty() {
@@ -212,116 +242,172 @@ impl VM {
                     let name = match self.read_constant(idx) {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => {
-                             let (src, span) = self.get_context();
-                            return Err(self.error(RuntimeError::TypeError{ message: "Expected string as global name".into(), src, span}));
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Expected string as global name".into(),
+                                src,
+                                span,
+                            }));
                         }
                     };
                     let val = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError{ message: "Stack underflow for define".into(), src, span})
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow for define".into(),
+                            src,
+                            span,
+                        })
                     })?;
                     self.globals.insert(name, val);
                 }
                 Opcode::DefineGlobal16 => {
                     let idx = self.read_u16() as usize;
-                     let name = match self.read_constant(idx) {
+                    let name = match self.read_constant(idx) {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => {
-                             let (src, span) = self.get_context();
-                            return Err(self.error(RuntimeError::TypeError{ message: "Expected string as global name".into(), src, span}));
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Expected string as global name".into(),
+                                src,
+                                span,
+                            }));
                         }
                     };
                     let val = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError{ message: "Stack underflow for define".into(), src, span})
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow for define".into(),
+                            src,
+                            span,
+                        })
                     })?;
                     self.globals.insert(name, val);
                 }
                 Opcode::SetGlobal => {
                     let idx = self.read_byte() as usize;
-                     let name = match self.read_constant(idx) {
+                    let name = match self.read_constant(idx) {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => {
-                             let (src, span) = self.get_context();
-                            return Err(self.error(RuntimeError::TypeError{ message: "Expected string as global name".into(), src, span}));
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Expected string as global name".into(),
+                                src,
+                                span,
+                            }));
                         }
                     };
                     let val = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError{ message: "Stack underflow for set".into(), src, span})
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow for set".into(),
+                            src,
+                            span,
+                        })
                     })?;
                     if self.globals.insert(name.clone(), val).is_none() {
                         self.globals.remove(&name);
                         let (src, span) = self.get_context();
-                        return Err(self.error(RuntimeError::UndefinedVariable{ name, src, span}));
+                        return Err(self.error(RuntimeError::UndefinedVariable {
+                            name,
+                            src,
+                            span,
+                        }));
                     }
                 }
                 Opcode::SetGlobal16 => {
                     let idx = self.read_u16() as usize;
-                     let name = match self.read_constant(idx) {
+                    let name = match self.read_constant(idx) {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => {
-                             let (src, span) = self.get_context();
-                            return Err(self.error(RuntimeError::TypeError{ message: "Expected string as global name".into(), src, span}));
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Expected string as global name".into(),
+                                src,
+                                span,
+                            }));
                         }
                     };
                     let val = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError{ message: "Stack underflow for set".into(), src, span})
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow for set".into(),
+                            src,
+                            span,
+                        })
                     })?;
-                     if self.globals.insert(name.clone(), val).is_none() {
+                    if self.globals.insert(name.clone(), val).is_none() {
                         self.globals.remove(&name);
                         let (src, span) = self.get_context();
-                        return Err(self.error(RuntimeError::UndefinedVariable{ name, src, span}));
+                        return Err(self.error(RuntimeError::UndefinedVariable {
+                            name,
+                            src,
+                            span,
+                        }));
                     }
                 }
                 Opcode::GetGlobal => {
                     let idx = self.read_byte() as usize;
-                     let name = match self.read_constant(idx) {
+                    let name = match self.read_constant(idx) {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => {
-                             let (src, span) = self.get_context();
-                            return Err(self.error(RuntimeError::TypeError{ message: "Expected string as global name".into(), src, span}));
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Expected string as global name".into(),
+                                src,
+                                span,
+                            }));
                         }
                     };
-                    let val = self
-                        .globals
-                        .get(&name)
-                        .cloned()
-                        .ok_or_else(|| {
-                            let (src, span) = self.get_context();
-                            self.error(RuntimeError::UndefinedVariable{ name: name.clone(), src, span})
-                        })?;
+                    let val = self.globals.get(&name).cloned().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::UndefinedVariable {
+                            name: name.clone(),
+                            src,
+                            span,
+                        })
+                    })?;
                     self.stack.push(val);
                 }
                 Opcode::GetGlobal16 => {
                     let idx = self.read_u16() as usize;
-                     let name = match self.read_constant(idx) {
+                    let name = match self.read_constant(idx) {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => {
-                             let (src, span) = self.get_context();
-                            return Err(self.error(RuntimeError::TypeError{ message: "Expected string as global name".into(), src, span}));
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Expected string as global name".into(),
+                                src,
+                                span,
+                            }));
                         }
                     };
-                    let val = self
-                        .globals
-                        .get(&name)
-                        .cloned()
-                        .ok_or_else(|| {
-                            let (src, span) = self.get_context();
-                            self.error(RuntimeError::UndefinedVariable{ name: name.clone(), src, span})
-                        })?;
+                    let val = self.globals.get(&name).cloned().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::UndefinedVariable {
+                            name: name.clone(),
+                            src,
+                            span,
+                        })
+                    })?;
                     self.stack.push(val);
                 }
 
                 Opcode::Add => {
                     let b = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError{ message: "Stack underflow".into(), src, span})
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow".into(),
+                            src,
+                            span,
+                        })
                     })?;
                     let a = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError{ message: "Stack underflow".into(), src, span})
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow".into(),
+                            src,
+                            span,
+                        })
                     })?;
                     match (a, b) {
                         (PrimitiveValue::Number(a_n), PrimitiveValue::Number(b_n)) => {
@@ -333,8 +419,55 @@ impl VM {
                             self.stack.push(PrimitiveValue::String(r));
                         }
                         _ => {
-                             let (src, span) = self.get_context();
-                            return Err(self.error(RuntimeError::TypeError{ message: "Operands must be two numbers or two strings for '+'".into(), src, span}));
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Operands must be two numbers or two strings for '+'"
+                                    .into(),
+                                src,
+                                span,
+                            }));
+                        }
+                    }
+                }
+                Opcode::Index => {
+                    let index_val = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow for index value".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    let callee = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow for index callee".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+
+                    match (callee, index_val) {
+                        (PrimitiveValue::String(s), PrimitiveValue::Number(n)) => {
+                            let idx = n as usize;
+                            if let Some(c) = s.chars().nth(idx) {
+                                self.stack.push(PrimitiveValue::String(c.to_string()));
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::GeneralError {
+                                    message: format!("Index {idx} out of bounds for string"),
+                                    src,
+                                    span,
+                                }));
+                            }
+                        }
+                        _ => {
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Can only index strings with numbers for now.".into(),
+                                src,
+                                span,
+                            }));
                         }
                     }
                 }
@@ -348,8 +481,12 @@ impl VM {
                 Opcode::Log => {
                     let arg_count = self.read_byte() as usize;
                     if self.stack.len() < arg_count {
-                         let (src, span) = self.get_context();
-                        return Err(self.error(RuntimeError::GeneralError{ message: "Stack underflow for log arguments.".into(), src, span}));
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow for log arguments.".into(),
+                            src,
+                            span,
+                        }));
                     }
                     let arg_start_index = self.stack.len() - arg_count;
                     let format_string_val = &self.stack[arg_start_index];
@@ -357,7 +494,11 @@ impl VM {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => {
                             let (src, span) = self.get_context();
-                            return Err(self.error(RuntimeError::TypeError{ message: "First argument to log must be a format string.".into(), src, span}));
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "First argument to log must be a format string.".into(),
+                                src,
+                                span,
+                            }));
                         }
                     };
                     let format_args = &self.stack[arg_start_index + 1..];
@@ -382,20 +523,14 @@ impl VM {
                     let addr = self.read_u16() as usize;
                     let cond = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError{ message: "Stack underflow for JumpIfFalse".into(), src, span})
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow for JumpIfFalse".into(),
+                            src,
+                            span,
+                        })
                     })?;
 
-                    // NEW, STRICTER TRUTHINESS RULES
-                    let is_false = match cond {
-                        // Only null and the boolean false are "falsey".
-                        PrimitiveValue::Null => true,
-                        PrimitiveValue::Boolean(b) => !b,
-
-                        // Everything else is "truthy".
-                        PrimitiveValue::Number(_) => false,
-                        PrimitiveValue::String(_) => false,
-                        PrimitiveValue::Function(_) => false,
-                    };
+                    let is_false = self.is_falsey(&cond);
 
                     if is_false {
                         self.frames.last_mut().unwrap().ip = addr;
@@ -404,24 +539,51 @@ impl VM {
                 Opcode::Equal => {
                     let b = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError{ message: "Stack underflow".into(), src, span})
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow".into(),
+                            src,
+                            span,
+                        })
                     })?;
                     let a = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError{ message: "Stack underflow".into(), src, span})
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow".into(),
+                            src,
+                            span,
+                        })
                     })?;
                     self.stack.push(PrimitiveValue::Boolean(a == b));
                 }
                 Opcode::NotEqual => {
                     let b = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError{ message: "Stack underflow".into(), src, span})
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow".into(),
+                            src,
+                            span,
+                        })
                     })?;
                     let a = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError{ message: "Stack underflow".into(), src, span})
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow".into(),
+                            src,
+                            span,
+                        })
                     })?;
                     self.stack.push(PrimitiveValue::Boolean(a != b));
+                }
+                Opcode::Not => {
+                    let value = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow on Not".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    self.stack.push(value);
                 }
                 Opcode::Less => {
                     let b = self.pop_number()?;
@@ -468,7 +630,11 @@ impl VM {
             Some(PrimitiveValue::Number(n)) => Ok(n),
             _ => {
                 let (src, span) = self.get_context();
-                Err(self.error(RuntimeError::TypeError{ message: "Expected a number on the stack".into(), src, span}))
+                Err(self.error(RuntimeError::TypeError {
+                    message: "Expected a number on the stack".into(),
+                    src,
+                    span,
+                }))
             }
         }
     }

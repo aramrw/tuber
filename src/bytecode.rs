@@ -8,6 +8,7 @@ pub enum Opcode {
     Constant,
     Constant16,
     Add,
+    Not,
     Subtract,
     Multiply,
     Divide,
@@ -33,6 +34,7 @@ pub enum Opcode {
     GetLocal16,
     SetLocal16,
     Call,
+    Index, 
 }
 
 #[derive(Debug, Clone, PartialEq)]

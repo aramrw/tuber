@@ -1,4 +1,4 @@
-use crate::ast::*;
+use crate::ast::{self, *};
 use crate::bytecode::{Chunk, Opcode, PrimitiveValue};
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use std::collections::HashMap;
@@ -494,6 +494,14 @@ impl<'a> Compiler<'a> {
         let span = expression.span();
         self.last_span = span;
         match expression {
+            Expression::Index(index_expr) => {
+                // First, compile the expression being indexed (e.g., the array or string)
+                self.compile_expression(*index_expr.callee)?;
+                // Next, compile the index value itself
+                self.compile_expression(*index_expr.index)?;
+                // Finally, emit the opcode to perform the lookup
+                self.chunk.write_byte(Opcode::Index as u8, index_expr.span);
+            }
             Expression::Identifier(id) => {
                 let (location, _) = self.resolve_symbol(&id.name).ok_or_else(|| {
                     CompilerError::UndefinedVariable {
@@ -504,6 +512,19 @@ impl<'a> Compiler<'a> {
                 })?;
 
                 self.emit_get_op_for_location(location, &id.name, id.span);
+            }
+            Expression::Unary(unary) => {
+                // First, compile the expression on the right.
+                // This leaves its value on the stack.
+                self.compile_expression(*unary.right)?;
+
+                // Then, emit the opcode that will operate on that value.
+                match unary.operator {
+                    UnaryOperator::Not => self.chunk.write_byte(Opcode::Not as u8, unary.span),
+                    UnaryOperator::Negate => {
+                        self.chunk.write_byte(Opcode::Negate as u8, unary.span)
+                    }
+                }
             }
             Expression::BooleanLiteral(b) => {
                 let idx = self.chunk.add_constant(PrimitiveValue::Boolean(b.value));

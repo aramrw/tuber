@@ -159,6 +159,27 @@ pub struct GroupedExpression {
     pub span: SourceSpan,
 }
 
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum UnaryOperator {
+    Not,
+    Negate,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct UnaryExpression {
+    pub operator: UnaryOperator,
+    /// The expression to the right of the operator
+    pub right: Box<Expression>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct IndexExpression {
+    pub callee: Box<Expression>,
+    pub index: Box<Expression>,
+    pub span: SourceSpan,
+}
+
 #[derive(Debug, PartialEq, Clone)]
 pub enum Expression {
     Binary(BinaryExpression),
@@ -168,6 +189,8 @@ pub enum Expression {
     FunctionCall(FunctionCallExpression),
     Grouped(GroupedExpression),
     BooleanLiteral(BooleanLiteral),
+    Unary(UnaryExpression),
+    Index(IndexExpression),
 }
 
 impl Expression {
@@ -180,6 +203,8 @@ impl Expression {
             Expression::FunctionCall(fc) => fc.span,
             Expression::Grouped(g) => g.span,
             Expression::BooleanLiteral(b) => b.span,
+            Expression::Unary(u) => u.span,
+            Expression::Index(i) => i.span,
         }
     }
 }

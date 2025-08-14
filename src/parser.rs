@@ -3,10 +3,7 @@ use miette::{NamedSource, SourceSpan};
 
 use crate::SOURCE_CONTEXT;
 use crate::ast::{
-    self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator,
-    BreakStatement, Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement,
-    LetStatement, LoopStatement, NumberLiteral, Program, ReturnStatement, Statement, StringLiteral,
-    WhileStatement,
+    self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator, BreakStatement, Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement, IndexExpression, LetStatement, LoopStatement, NumberLiteral, Program, ReturnStatement, Statement, StringLiteral, WhileStatement
 }; // Import the static context
 
 #[derive(Logos, Debug, PartialEq, Clone)]
@@ -17,6 +14,12 @@ pub enum PaperToken {
 
     Indent,
     Dedent,
+
+    #[token("[")]
+    LeftBracket,
+
+    #[token("]")]
+    RightBracket,
 
     #[token("fn")]
     Fn,
@@ -97,6 +100,9 @@ pub enum PaperToken {
 
     #[token("false")]
     False,
+
+    #[token("!")]
+    Bang,
 }
 
 #[derive(thiserror::Error, Debug, miette::Diagnostic)]
@@ -163,6 +169,27 @@ pub struct PaperParser<'a> {
 }
 
 impl<'a> PaperParser<'a> {
+    fn parse_unary_expression(&mut self) -> miette::Result<Expression, ParserError> {
+        if self.peek().map_or(false, |(t, _)| *t == PaperToken::Bang) {
+            // We've confirmed the token is '!', so it's safe to unwrap.
+            let (_, op_span) = self.advance().unwrap();
+            let op_span = *op_span; // Copy the span value to drop the borrow.
+
+            // Recursively call to handle multiple `!`'s, e.g., `!!variable`
+            let right = self.parse_unary_expression()?;
+            let span = combine_spans(op_span, right.span());
+
+            return Ok(Expression::Unary(ast::UnaryExpression {
+                operator: ast::UnaryOperator::Not,
+                right: Box::new(right),
+                span,
+            }));
+        }
+
+        // If there's no unary operator, move on to higher-precedence expressions
+        self.parse_left_expression()
+    }
+
     fn parse_while_statement(&mut self) -> miette::Result<Statement, ParserError> {
         let (_, while_span) = self.expect(PaperToken::While)?;
         let condition = self.parse_expression()?;
@@ -582,11 +609,11 @@ impl<'a> PaperParser<'a> {
     }
 
     fn parse_addition_expression(&mut self) -> miette::Result<Expression, ParserError> {
-        let mut expr = self.parse_call_expression()?;
+        let mut expr = self.parse_unary_expression()?; // <-- Changed from parse_left_expression
         loop {
             if let Some((PaperToken::Plus, _)) = self.peek() {
                 self.advance();
-                let right = self.parse_call_expression()?;
+                let right = self.parse_unary_expression()?; // <-- Changed from parse_left_expression
                 let span = combine_spans(expr.span(), right.span());
                 expr = Expression::Binary(BinaryExpression {
                     left: Box::new(expr),
@@ -739,6 +766,40 @@ impl<'a> PaperParser<'a> {
                 src: create_named_source(),
             }),
         }
+    }
+
+    fn finish_index_expression(
+        &mut self,
+        callee: Expression,
+    ) -> miette::Result<Expression, ParserError> {
+        self.expect(PaperToken::LeftBracket)?;
+        let index = self.parse_expression()?;
+        let (_, end_span) = self.expect(PaperToken::RightBracket)?;
+        Ok(Expression::Index(IndexExpression {
+            callee: Box::new(callee.clone()),
+            index: Box::new(index),
+            span: combine_spans(callee.span(), end_span),
+        }))
+    }
+
+    fn parse_left_expression(&mut self) -> miette::Result<Expression, ParserError> {
+        let mut expr = self.parse_primary_expression()?;
+        loop {
+            if self
+                .peek()
+                .map_or(false, |(t, _)| *t == PaperToken::LeftParenthesis)
+            {
+                expr = self.finish_call_expression(expr)?;
+            } else if self
+                .peek()
+                .map_or(false, |(t, _)| *t == PaperToken::LeftBracket)
+            {
+                expr = self.finish_index_expression(expr)?;
+            } else {
+                break;
+            }
+        }
+        Ok(expr)
     }
 
     fn peek(&self) -> Option<&(PaperToken, SourceSpan)> {
