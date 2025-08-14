@@ -30,7 +30,7 @@ pub enum RuntimeError {
     },
 
     #[error("Type mismatch: {message}")]
-    #[diagnostic(help("The operation could not be performed on the given types."))]
+    #[diagnostic(help("Operation can't be performed on the given types."))]
     TypeError {
         message: String,
         #[source_code]

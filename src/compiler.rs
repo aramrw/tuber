@@ -153,7 +153,9 @@ impl<'a> Compiler<'a> {
         func_compiler
             .chunk
             .write_byte(null_const_idx as u8, func_span);
-        func_compiler.chunk.write_byte(Opcode::Return as u8, func_span);
+        func_compiler
+            .chunk
+            .write_byte(Opcode::Return as u8, func_span);
 
         let compiled_fn = crate::bytecode::Function {
             name: func.name.name.clone(),
@@ -269,7 +271,11 @@ impl<'a> Compiler<'a> {
                     }
                     AssignmentOperator::PlusAssign => {
                         // Get current value
-                        self.emit_get_op_for_location(location, &assign.name.name, assign.name.span);
+                        self.emit_get_op_for_location(
+                            location,
+                            &assign.name.name,
+                            assign.name.span,
+                        );
                         // Compile RHS value and add
                         self.compile_expression(assign.value)?;
                         self.chunk.write_byte(Opcode::Add as u8, assign.span);
@@ -424,8 +430,7 @@ impl<'a> Compiler<'a> {
                 .write_byte(Opcode::DefineGlobal16 as u8, name.span);
             self.chunk.write_u16(idx as u16, name.span);
         } else {
-            self.chunk
-                .write_byte(Opcode::DefineGlobal as u8, name.span);
+            self.chunk.write_byte(Opcode::DefineGlobal as u8, name.span);
             self.chunk.write_byte(idx as u8, name.span);
         }
     }
@@ -500,6 +505,10 @@ impl<'a> Compiler<'a> {
 
                 self.emit_get_op_for_location(location, &id.name, id.span);
             }
+            Expression::BooleanLiteral(b) => {
+                let idx = self.chunk.add_constant(PrimitiveValue::Boolean(b.value));
+                self.emit_constant(idx, b.span);
+            }
 
             Expression::StringLiteral(s) => {
                 let idx = self.chunk.add_constant(PrimitiveValue::String(s.value));
@@ -515,7 +524,9 @@ impl<'a> Compiler<'a> {
                 match b.operator {
                     BinaryOperator::Plus => self.chunk.write_byte(Opcode::Add as u8, op_span),
                     BinaryOperator::EqEq => self.chunk.write_byte(Opcode::Equal as u8, op_span),
-                    BinaryOperator::BangEq => self.chunk.write_byte(Opcode::NotEqual as u8, op_span),
+                    BinaryOperator::BangEq => {
+                        self.chunk.write_byte(Opcode::NotEqual as u8, op_span)
+                    }
                     BinaryOperator::Lt => self.chunk.write_byte(Opcode::Less as u8, op_span),
                     BinaryOperator::Gt => self.chunk.write_byte(Opcode::Greater as u8, op_span),
                     BinaryOperator::Geq => self.chunk.write_byte(Opcode::Geq as u8, op_span),

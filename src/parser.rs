@@ -1,13 +1,13 @@
 use logos::Logos;
 use miette::{NamedSource, SourceSpan};
 
+use crate::SOURCE_CONTEXT;
 use crate::ast::{
     self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator,
-    BreakStatement, Expression, FunctionCallExpression, GroupedExpression,
-    Identifier, IfStatement, LetStatement, LoopStatement, NumberLiteral, Program, ReturnStatement,
-    Statement, StringLiteral, WhileStatement,
-};
-use crate::SOURCE_CONTEXT; // Import the static context
+    BreakStatement, Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement,
+    LetStatement, LoopStatement, NumberLiteral, Program, ReturnStatement, Statement, StringLiteral,
+    WhileStatement,
+}; // Import the static context
 
 #[derive(Logos, Debug, PartialEq, Clone)]
 #[logos(skip(r"(//[^\n]*)"))]
@@ -91,6 +91,12 @@ pub enum PaperToken {
 
     #[token("break")]
     Break,
+
+    #[token("true")]
+    True,
+
+    #[token("false")]
+    False,
 }
 
 #[derive(thiserror::Error, Debug, miette::Diagnostic)]
@@ -707,6 +713,14 @@ impl<'a> PaperParser<'a> {
             PaperToken::String(s) => {
                 Ok(Expression::StringLiteral(StringLiteral { value: s, span }))
             }
+            PaperToken::True => Ok(Expression::BooleanLiteral(ast::BooleanLiteral {
+                value: true,
+                span,
+            })),
+            PaperToken::False => Ok(Expression::BooleanLiteral(ast::BooleanLiteral {
+                value: false,
+                span,
+            })),
             PaperToken::LeftParenthesis => {
                 let expr = self.parse_expression()?;
                 let (_, end_span) = self.expect(PaperToken::RightParenthesis)?;
