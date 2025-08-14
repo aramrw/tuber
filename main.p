@@ -8,7 +8,6 @@ fn check_guess(guess, secret):
         log("guess #{}: too low!\n", guess);
     if guess > secret:
         log("guess #{}: too high!\n", guess);
-
     -> false;
 
 
@@ -33,6 +32,4 @@ fn main():
     guess_count += 1;
     has_won = check_guess(77, secret_number);
     if has_won: ->;
-
-
 main();

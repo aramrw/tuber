@@ -253,7 +253,8 @@ impl<'a> Compiler<'a> {
                 self.compile_expression(ls.value)?;
                 self.define_variable(&ls.name, ls.mutable);
             }
-            Statement::Assignment(assign) => {}
+            // call the fn from "./statements/assignment.rs";
+            Statement::Assignment(assign) => self.assignment_statement(assign)?,
             Statement::If(if_stmt) => {
                 let span = if_stmt.span;
                 self.compile_expression(if_stmt.condition)?;
@@ -344,9 +345,13 @@ impl<'a> Compiler<'a> {
                 }
             }
 
-            // Unchanged statements...
             Statement::Expression(expr) => {
+                // get before moving
+                let span = expr.span();
                 self.compile_expression(expr)?;
+                // expression used as a statement has its value discarded
+                // pop it to keep the stack clean
+                self.chunk.write_byte(Opcode::Pop as u8, span);
             }
             Statement::Break(bs) => {
                 if self.break_points.is_empty() {
@@ -404,7 +409,12 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    pub fn emit_get_op_for_location(&mut self, location: SymbolLocation, name: &str, span: SourceSpan) {
+    pub fn emit_get_op_for_location(
+        &mut self,
+        location: SymbolLocation,
+        name: &str,
+        span: SourceSpan,
+    ) {
         match location {
             SymbolLocation::Local(slot) => {
                 if slot > 255 {
@@ -459,7 +469,10 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    pub fn compile_expression(&mut self, expression: Expression) -> miette::Result<(), CompilerError> {
+    pub fn compile_expression(
+        &mut self,
+        expression: Expression,
+    ) -> miette::Result<(), CompilerError> {
         let span = expression.span();
         self.last_span = span;
         match expression {
@@ -530,15 +543,7 @@ impl<'a> Compiler<'a> {
                 let span = fc.span;
                 if let Expression::Identifier(Identifier { ref name, .. }) = *fc.callee {
                     if name == "log" {
-                        if fc.arguments.is_empty() {
-                            return Err(CompilerError::InvalidArgumentCount {
-                                name: name.clone(),
-                                expected: 1,
-                                got: 0,
-                                span: fc.span,
-                                src: NamedSource::new(self.file_name, self.source.to_string()),
-                            });
-                        }
+                        // ... argument checking ...
 
                         for arg in &fc.arguments {
                             self.compile_expression(arg.clone())?;
@@ -546,6 +551,10 @@ impl<'a> Compiler<'a> {
 
                         self.chunk.write_byte(Opcode::Log as u8, span);
                         self.chunk.write_byte(fc.arguments.len() as u8, span);
+
+                        // An expression MUST leave a value on the stack. log returns null.
+                        let null_idx = self.chunk.add_constant(PrimitiveValue::Null);
+                        self.emit_constant(null_idx, span);
 
                         return Ok(());
                     }

@@ -1,9 +1,9 @@
 use miette::NamedSource;
 
 use crate::{
-    Compiler, Opcode,
     ast::{AssignmentOperator, AssignmentStatement},
-    compiler::compile::CompilerError,
+    compiler::compile::{Compiler, CompilerError},
+    Opcode,
 };
 
 impl<'a> Compiler<'a> {
@@ -32,16 +32,19 @@ impl<'a> Compiler<'a> {
                 self.compile_expression(assign.value)?;
             }
             AssignmentOperator::PlusAssign => {
-                // Get current value
                 self.emit_get_op_for_location(location, &assign.name.name, assign.name.span);
-                // Compile RHS value and add
                 self.compile_expression(assign.value)?;
                 self.chunk.write_byte(Opcode::Add as u8, assign.span);
             }
         }
 
-        // Set the final value
         self.emit_set_op_for_location(location, assign.name.name, assign.span);
+
+        // --- THE FIX ---
+        // A statement should not leave any net result on the stack.
+        // Pop the final value of the assignment.
+        self.chunk.write_byte(Opcode::Pop as u8, assign.span);
+        
         Ok(())
     }
 }

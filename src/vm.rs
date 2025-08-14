@@ -35,8 +35,11 @@ pub enum RuntimeError {
         message: String,
         #[source_code]
         src: NamedSource<String>,
-        #[label("This operation failed")]
+        // dynamic, read from `label` field.
+        #[label("{label}")]
         span: SourceSpan,
+        // We add a field to hold our dynamic message.
+        label: String,
     },
 
     #[error("Undefined variable: '{name}'")]
@@ -150,6 +153,7 @@ impl VM {
                             message: "Can only call functions.".into(),
                             src,
                             span,
+                            label: "Expected a function here".to_string(),
                         }));
                     }
                 }
@@ -418,15 +422,26 @@ impl VM {
                             r.push_str(&b_s);
                             self.stack.push(PrimitiveValue::String(r));
                         }
-                        (a, b) => {
-                            // The `a` and `b` values are still in scope here
+                        (l, r) => {
                             let (src, span) = self.get_context();
                             let message = format!(
-                                "Cannot add {} to {}. Operands must be two numbers or two strings.",
-                                b.type_name(), // Note: b is popped first, so it's the RHS
-                                a.type_name()
+                                "Cannot apply '+' operator to '{}' & '{}'",
+                                l.type_name(),
+                                r.type_name()
                             );
-                            return Err(self.error(RuntimeError::TypeError { message, src, span }));
+
+                            let label = format!(
+                                "Cannot add a '{}' to a '{}'",
+                                r.type_name(),
+                                l.type_name()
+                            );
+
+                            return Err(self.error(RuntimeError::TypeError {
+                                message,
+                                src,
+                                span,
+                                label,
+                            }));
                         }
                     }
                 }
