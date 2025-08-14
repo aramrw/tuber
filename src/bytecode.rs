@@ -1,8 +1,5 @@
-///! The bytcode for paper
-///
-///
-/// Paper Opcode
 use derive_more::Display;
+use miette::SourceSpan;
 use num_derive::{FromPrimitive, ToPrimitive};
 
 #[derive(Debug, Clone, Copy, FromPrimitive, ToPrimitive, Display)]
@@ -38,22 +35,10 @@ pub enum Opcode {
     Call,
 }
 
-/// A compiled function value used by the VM.
-///
-/// Contains the function's bytecode (`Chunk`), its `name`, and `arity` (the
-/// number of parameters the function accepts).
-///
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
-    /// Number of parameters this function takes.
-    /// Used by the call dispatcher / frame setup to validate and read arguments.
     pub arity: usize,
-
-    /// The bytecode, constants, and other metadata for the function.
     pub chunk: Chunk,
-
-    /// Human-readable name for the function (useful in errors and debugging).
-    /// Anonymous functions can use an empty string.
     pub name: String,
 }
 
@@ -70,18 +55,21 @@ pub enum PrimitiveValue {
 pub struct Chunk {
     pub code: Vec<u8>,
     pub constants: Vec<PrimitiveValue>,
+    pub spans: Vec<SourceSpan>,
 }
 
 impl Chunk {
     pub fn new() -> Self {
         Chunk {
-            code: Vec::new(),
-            constants: Vec::new(),
+            code: vec![],
+            constants: vec![],
+            spans: vec![],
         }
     }
 
-    pub fn write_byte(&mut self, byte: u8) {
+    pub fn write_byte(&mut self, byte: u8, span: SourceSpan) {
         self.code.push(byte);
+        self.spans.push(span);
     }
 
     pub fn add_constant(&mut self, value: PrimitiveValue) -> usize {
@@ -89,8 +77,8 @@ impl Chunk {
         self.constants.len() - 1
     }
 
-    pub fn write_u16(&mut self, value: u16) {
-        self.write_byte((value >> 8) as u8);
-        self.write_byte(value as u8);
+    pub fn write_u16(&mut self, value: u16, span: SourceSpan) {
+        self.write_byte((value >> 8) as u8, span);
+        self.write_byte(value as u8, span);
     }
 }

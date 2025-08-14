@@ -3,10 +3,11 @@ use miette::{NamedSource, SourceSpan};
 
 use crate::ast::{
     self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator,
-    BlockStatement, BreakStatement, Expression, FunctionCallExpression, GroupedExpression,
+    BreakStatement, Expression, FunctionCallExpression, GroupedExpression,
     Identifier, IfStatement, LetStatement, LoopStatement, NumberLiteral, Program, ReturnStatement,
     Statement, StringLiteral, WhileStatement,
 };
+use crate::SOURCE_CONTEXT; // Import the static context
 
 #[derive(Logos, Debug, PartialEq, Clone)]
 #[logos(skip(r"(//[^\n]*)"))]
@@ -139,11 +140,20 @@ pub enum ParserError {
     },
 }
 
+// Helper to create NamedSource from the global context
+fn create_named_source() -> NamedSource<String> {
+    let context = SOURCE_CONTEXT.read();
+    if let Some(ctx) = context.as_ref() {
+        NamedSource::new(&ctx.file_name, ctx.source.clone())
+    } else {
+        // Fallback in case context is not set
+        NamedSource::new("unknown", "".to_string())
+    }
+}
+
 pub struct PaperParser<'a> {
     tokens: &'a [(PaperToken, SourceSpan)],
     current: usize,
-    source: &'a str,
-    file_name: &'a str,
 }
 
 impl<'a> PaperParser<'a> {
@@ -175,20 +185,9 @@ impl<'a> PaperParser<'a> {
         }))
     }
 
-    pub fn new(
-        tokens: &'a [(PaperToken, SourceSpan)],
-        source: &'a str,
-        file_name: &'a str,
-    ) -> Self {
-        Self {
-            tokens,
-            current: 0,
-            source,
-            file_name,
-        }
+    pub fn new(tokens: &'a [(PaperToken, SourceSpan)]) -> Self {
+        Self { tokens, current: 0 }
     }
-
-    
 
     pub fn parse_program(&mut self) -> miette::Result<Program, ParserError> {
         let mut statements = Vec::new();
@@ -372,19 +371,17 @@ impl<'a> PaperParser<'a> {
         let value = self.parse_expression()?;
 
         let span_before_advance = self.current_span();
-        let source = self.source.to_string();
-        let file_name = self.file_name;
         let (semi_tok, semi_span) =
             self.advance()
                 .ok_or_else(|| ParserError::UnexpectedEndOfInput {
                     span: span_before_advance,
-                    src: NamedSource::new(file_name, source),
+                    src: create_named_source(),
                 })?;
         if *semi_tok != PaperToken::Semicolon {
             return Err(ParserError::ExpectedSemicolon {
                 found: semi_tok.clone(),
                 span: *semi_span,
-                src: NamedSource::new(self.file_name, self.source.to_string()),
+                src: create_named_source(),
             });
         }
 
@@ -401,13 +398,11 @@ impl<'a> PaperParser<'a> {
         expected: PaperToken,
     ) -> miette::Result<(PaperToken, SourceSpan), ParserError> {
         let span_before_advance = self.current_span();
-        let source = self.source.to_string();
-        let file_name = self.file_name;
         let next = self
             .advance()
             .ok_or_else(|| ParserError::UnexpectedEndOfInput {
                 span: span_before_advance,
-                src: NamedSource::new(file_name, source),
+                src: create_named_source(),
             })?;
         if next.0 == expected {
             Ok((next.0.clone(), next.1))
@@ -417,27 +412,25 @@ impl<'a> PaperParser<'a> {
                 expected: None,
                 expected_msg: format!("Expected {:?}", expected),
                 span: next.1,
-                src: NamedSource::new(self.file_name, self.source.to_string()),
+                src: create_named_source(),
             })
         }
     }
 
     fn expect_identifier(&mut self) -> miette::Result<(PaperToken, SourceSpan), ParserError> {
         let span_before_advance = self.current_span();
-        let source = self.source.to_string();
-        let file_name = self.file_name;
         let next = self
             .advance()
             .ok_or_else(|| ParserError::UnexpectedEndOfInput {
                 span: span_before_advance,
-                src: NamedSource::new(file_name, source),
+                src: create_named_source(),
             })?;
         match next.0 {
             PaperToken::Ident(_) => Ok((next.0.clone(), next.1)),
             _ => Err(ParserError::ExpectedIdentifier {
                 found: next.0.clone(),
                 span: next.1,
-                src: NamedSource::new(self.file_name, self.source.to_string()),
+                src: create_named_source(),
             }),
         }
     }
@@ -448,13 +441,11 @@ impl<'a> PaperParser<'a> {
         _name_span: SourceSpan,
     ) -> miette::Result<AssignmentStatement, ParserError> {
         let span_before_advance = self.current_span();
-        let source = self.source.to_string();
-        let file_name = self.file_name;
         let next = self
             .advance()
             .ok_or_else(|| ParserError::UnexpectedEndOfInput {
                 span: span_before_advance,
-                src: NamedSource::new(file_name, source),
+                src: create_named_source(),
             })?;
         let op = next.0.clone();
         let op_span = next.1;
@@ -468,7 +459,7 @@ impl<'a> PaperParser<'a> {
                     expected: None,
                     expected_msg: "Expected assignment operator".to_string(),
                     span: op_span,
-                    src: NamedSource::new(self.file_name, self.source.to_string()),
+                    src: create_named_source(),
                 });
             }
         };
@@ -476,19 +467,17 @@ impl<'a> PaperParser<'a> {
         let value = self.parse_expression()?;
 
         let span_before_advance = self.current_span();
-        let source = self.source.to_string();
-        let file_name = self.file_name;
         let (semi_tok, semi_span) =
             self.advance()
                 .ok_or_else(|| ParserError::UnexpectedEndOfInput {
                     span: span_before_advance,
-                    src: NamedSource::new(file_name, source),
+                    src: create_named_source(),
                 })?;
         if *semi_tok != PaperToken::Semicolon {
             return Err(ParserError::ExpectedSemicolon {
                 found: semi_tok.clone(),
                 span: *semi_span,
-                src: NamedSource::new(self.file_name, self.source.to_string()),
+                src: create_named_source(),
             });
         }
 
@@ -701,13 +690,11 @@ impl<'a> PaperParser<'a> {
 
     fn parse_primary_expression(&mut self) -> miette::Result<Expression, ParserError> {
         let span_before_advance = self.current_span();
-        let source = self.source.to_string();
-        let file_name = self.file_name;
         let cur = self
             .advance()
             .ok_or_else(|| ParserError::UnexpectedEndOfInput {
                 span: span_before_advance,
-                src: NamedSource::new(file_name, source),
+                src: create_named_source(),
             })?;
 
         let tok = cur.0.clone();
@@ -735,7 +722,7 @@ impl<'a> PaperParser<'a> {
                     "Expected a number, identifier, string literal, or grouped expression."
                         .to_string(),
                 span,
-                src: NamedSource::new(self.file_name, self.source.to_string()),
+                src: create_named_source(),
             }),
         }
     }

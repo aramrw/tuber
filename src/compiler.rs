@@ -94,6 +94,7 @@ pub struct Compiler<'a> {
     scope_depth: usize,
     source: &'a str,
     file_name: &'a str,
+    last_span: SourceSpan,
 }
 
 impl<'a> Compiler<'a> {
@@ -106,6 +107,7 @@ impl<'a> Compiler<'a> {
             scope_depth: 0,
             source,
             file_name,
+            last_span: (0, 0).into(),
         }
     }
 
@@ -114,9 +116,10 @@ impl<'a> Compiler<'a> {
         program: Program,
     ) -> miette::Result<crate::bytecode::Function, CompilerError> {
         for stmt in program.statements {
+            self.last_span = stmt.span();
             self.compile_statement(stmt)?;
         }
-        self.chunk.write_byte(Opcode::Return as u8);
+        self.chunk.write_byte(Opcode::Return as u8, self.last_span);
         let main_script = crate::bytecode::Function {
             name: "<script>".to_string(),
             arity: 0,
@@ -137,14 +140,20 @@ impl<'a> Compiler<'a> {
         }
 
         for stmt in func.body {
+            func_compiler.last_span = stmt.span();
             func_compiler.compile_statement(stmt)?;
         }
 
         // Implicit return null
+        let func_span = func.span;
         let null_const_idx = func_compiler.chunk.add_constant(PrimitiveValue::Null);
-        func_compiler.chunk.write_byte(Opcode::Constant as u8);
-        func_compiler.chunk.write_byte(null_const_idx as u8);
-        func_compiler.chunk.write_byte(Opcode::Return as u8);
+        func_compiler
+            .chunk
+            .write_byte(Opcode::Constant as u8, func_span);
+        func_compiler
+            .chunk
+            .write_byte(null_const_idx as u8, func_span);
+        func_compiler.chunk.write_byte(Opcode::Return as u8, func_span);
 
         let compiled_fn = crate::bytecode::Function {
             name: func.name.name.clone(),
@@ -155,7 +164,7 @@ impl<'a> Compiler<'a> {
         let const_idx = self
             .chunk
             .add_constant(PrimitiveValue::Function(Box::new(compiled_fn)));
-        self.emit_constant(const_idx);
+        self.emit_constant(const_idx, func.name.span);
         self.define_variable(&func.name, false);
         Ok(())
     }
@@ -164,11 +173,11 @@ impl<'a> Compiler<'a> {
         self.scope_depth += 1;
     }
 
-    fn end_scope(&mut self) {
+    fn end_scope(&mut self, span: SourceSpan) {
         self.scope_depth -= 1;
         // Pop all local variables that are now out of scope.
         while !self.locals.is_empty() && self.locals.last().unwrap().depth > self.scope_depth {
-            self.chunk.write_byte(Opcode::Pop as u8);
+            self.chunk.write_byte(Opcode::Pop as u8, span);
             self.locals.pop();
         }
     }
@@ -218,6 +227,7 @@ impl<'a> Compiler<'a> {
     }
 
     fn compile_statement(&mut self, statement: Statement) -> miette::Result<(), CompilerError> {
+        self.last_span = statement.span();
         match statement {
             Statement::Function(func) => {
                 // Compile the function body and create a function object.
@@ -225,10 +235,11 @@ impl<'a> Compiler<'a> {
             }
             Statement::Block(block_stmt) => {
                 self.begin_scope();
+                let span = block_stmt.span;
                 for s in block_stmt.statements {
                     self.compile_statement(s)?;
                 }
-                self.end_scope();
+                self.end_scope(span);
             }
             Statement::Let(ls) => {
                 self.compile_expression(ls.value)?;
@@ -258,33 +269,34 @@ impl<'a> Compiler<'a> {
                     }
                     AssignmentOperator::PlusAssign => {
                         // Get current value
-                        self.emit_get_op_for_location(location, &assign.name.name);
+                        self.emit_get_op_for_location(location, &assign.name.name, assign.name.span);
                         // Compile RHS value and add
                         self.compile_expression(assign.value)?;
-                        self.chunk.write_byte(Opcode::Add as u8);
+                        self.chunk.write_byte(Opcode::Add as u8, assign.span);
                     }
                 }
 
                 // Set the final value
-                self.emit_set_op_for_location(location, assign.name.name);
+                self.emit_set_op_for_location(location, assign.name.name, assign.span);
             }
             Statement::If(if_stmt) => {
+                let span = if_stmt.span;
                 self.compile_expression(if_stmt.condition)?;
-                self.chunk.write_byte(Opcode::JumpIfFalse as u8);
+                self.chunk.write_byte(Opcode::JumpIfFalse as u8, span);
                 let then_jump = self.chunk.code.len();
-                self.chunk.write_u16(0);
+                self.chunk.write_u16(0, span);
 
                 // Compile then branch in a new scope
                 self.begin_scope();
                 for s in if_stmt.then_branch {
                     self.compile_statement(s)?;
                 }
-                self.end_scope();
+                self.end_scope(span);
 
                 let else_jump = self.chunk.code.len();
                 if if_stmt.else_branch.is_some() {
-                    self.chunk.write_byte(Opcode::Jump as u8);
-                    self.chunk.write_u16(0);
+                    self.chunk.write_byte(Opcode::Jump as u8, span);
+                    self.chunk.write_u16(0, span);
                 }
 
                 let after_then = self.chunk.code.len() as u16;
@@ -297,7 +309,7 @@ impl<'a> Compiler<'a> {
                     for s in else_branch {
                         self.compile_statement(s)?;
                     }
-                    self.end_scope();
+                    self.end_scope(span);
 
                     let after_else = self.chunk.code.len() as u16;
                     self.chunk.code[else_jump] = (after_else >> 8) as u8;
@@ -306,10 +318,11 @@ impl<'a> Compiler<'a> {
             }
             Statement::While(while_stmt) => {
                 let loop_start = self.chunk.code.len();
+                let span = while_stmt.span;
                 self.compile_expression(while_stmt.condition)?;
-                self.chunk.write_byte(Opcode::JumpIfFalse as u8);
+                self.chunk.write_byte(Opcode::JumpIfFalse as u8, span);
                 let exit_jump = self.chunk.code.len();
-                self.chunk.write_u16(0);
+                self.chunk.write_u16(0, span);
 
                 // Compile body in a new scope
                 self.begin_scope();
@@ -317,10 +330,10 @@ impl<'a> Compiler<'a> {
                 for s in while_stmt.body {
                     self.compile_statement(s)?;
                 }
-                self.end_scope();
+                self.end_scope(span);
 
-                self.chunk.write_byte(Opcode::Jump as u8);
-                self.chunk.write_u16(loop_start as u16);
+                self.chunk.write_byte(Opcode::Jump as u8, span);
+                self.chunk.write_u16(loop_start as u16, span);
 
                 let after_loop = self.chunk.code.len() as u16;
                 self.chunk.code[exit_jump] = (after_loop >> 8) as u8;
@@ -335,16 +348,17 @@ impl<'a> Compiler<'a> {
             }
             Statement::Loop(loop_stmt) => {
                 let loop_start = self.chunk.code.len();
+                let span = loop_stmt.span;
 
                 self.begin_scope();
                 self.break_points.push(Vec::new());
                 for s in loop_stmt.body {
                     self.compile_statement(s)?;
                 }
-                self.end_scope();
+                self.end_scope(span);
 
-                self.chunk.write_byte(Opcode::Jump as u8);
-                self.chunk.write_u16(loop_start as u16);
+                self.chunk.write_byte(Opcode::Jump as u8, span);
+                self.chunk.write_u16(loop_start as u16, span);
 
                 let after_loop = self.chunk.code.len();
                 if let Some(points) = self.break_points.pop() {
@@ -366,22 +380,23 @@ impl<'a> Compiler<'a> {
                         src: NamedSource::new(self.file_name, self.source.to_string()),
                     });
                 }
-                self.chunk.write_byte(Opcode::Jump as u8);
+                self.chunk.write_byte(Opcode::Jump as u8, bs.span);
                 let break_jump_location = self.chunk.code.len();
                 self.break_points
                     .last_mut()
                     .unwrap()
                     .push(break_jump_location);
-                self.chunk.write_u16(0);
+                self.chunk.write_u16(0, bs.span);
             }
             Statement::Return(ret) => {
+                let span = ret.span;
                 if let Some(v) = ret.value {
                     self.compile_expression(v)?;
                 } else {
                     let null_idx = self.chunk.add_constant(PrimitiveValue::Null);
-                    self.emit_constant(null_idx);
+                    self.emit_constant(null_idx, span);
                 }
-                self.chunk.write_byte(Opcode::Return as u8);
+                self.chunk.write_byte(Opcode::Return as u8, span);
             }
         }
         Ok(())
@@ -405,23 +420,25 @@ impl<'a> Compiler<'a> {
             .chunk
             .add_constant(PrimitiveValue::String(name.name.clone()));
         if idx > 255 {
-            self.chunk.write_byte(Opcode::DefineGlobal16 as u8);
-            self.chunk.write_u16(idx as u16);
+            self.chunk
+                .write_byte(Opcode::DefineGlobal16 as u8, name.span);
+            self.chunk.write_u16(idx as u16, name.span);
         } else {
-            self.chunk.write_byte(Opcode::DefineGlobal as u8);
-            self.chunk.write_byte(idx as u8);
+            self.chunk
+                .write_byte(Opcode::DefineGlobal as u8, name.span);
+            self.chunk.write_byte(idx as u8, name.span);
         }
     }
 
-    fn emit_get_op_for_location(&mut self, location: SymbolLocation, name: &str) {
+    fn emit_get_op_for_location(&mut self, location: SymbolLocation, name: &str, span: SourceSpan) {
         match location {
             SymbolLocation::Local(slot) => {
                 if slot > 255 {
-                    self.chunk.write_byte(Opcode::GetLocal16 as u8);
-                    self.chunk.write_u16(slot as u16);
+                    self.chunk.write_byte(Opcode::GetLocal16 as u8, span);
+                    self.chunk.write_u16(slot as u16, span);
                 } else {
-                    self.chunk.write_byte(Opcode::GetLocal as u8);
-                    self.chunk.write_byte(slot as u8);
+                    self.chunk.write_byte(Opcode::GetLocal as u8, span);
+                    self.chunk.write_byte(slot as u8, span);
                 }
             }
             SymbolLocation::Global => {
@@ -429,41 +446,48 @@ impl<'a> Compiler<'a> {
                     .chunk
                     .add_constant(PrimitiveValue::String(name.to_string()));
                 if name_idx > 255 {
-                    self.chunk.write_byte(Opcode::GetGlobal16 as u8);
-                    self.chunk.write_u16(name_idx as u16);
+                    self.chunk.write_byte(Opcode::GetGlobal16 as u8, span);
+                    self.chunk.write_u16(name_idx as u16, span);
                 } else {
-                    self.chunk.write_byte(Opcode::GetGlobal as u8);
-                    self.chunk.write_byte(name_idx as u8);
+                    self.chunk.write_byte(Opcode::GetGlobal as u8, span);
+                    self.chunk.write_byte(name_idx as u8, span);
                 }
             }
         }
     }
 
-    fn emit_set_op_for_location(&mut self, location: SymbolLocation, name: String) {
+    fn emit_set_op_for_location(
+        &mut self,
+        location: SymbolLocation,
+        name: String,
+        span: SourceSpan,
+    ) {
         match location {
             SymbolLocation::Local(slot) => {
                 if slot > 255 {
-                    self.chunk.write_byte(Opcode::SetLocal16 as u8);
-                    self.chunk.write_u16(slot as u16);
+                    self.chunk.write_byte(Opcode::SetLocal16 as u8, span);
+                    self.chunk.write_u16(slot as u16, span);
                 } else {
-                    self.chunk.write_byte(Opcode::SetLocal as u8);
-                    self.chunk.write_byte(slot as u8);
+                    self.chunk.write_byte(Opcode::SetLocal as u8, span);
+                    self.chunk.write_byte(slot as u8, span);
                 }
             }
             SymbolLocation::Global => {
                 let name_idx = self.chunk.add_constant(PrimitiveValue::String(name));
                 if name_idx > 255 {
-                    self.chunk.write_byte(Opcode::SetGlobal16 as u8);
-                    self.chunk.write_u16(name_idx as u16);
+                    self.chunk.write_byte(Opcode::SetGlobal16 as u8, span);
+                    self.chunk.write_u16(name_idx as u16, span);
                 } else {
-                    self.chunk.write_byte(Opcode::SetGlobal as u8);
-                    self.chunk.write_byte(name_idx as u8);
+                    self.chunk.write_byte(Opcode::SetGlobal as u8, span);
+                    self.chunk.write_byte(name_idx as u8, span);
                 }
             }
         }
     }
 
     fn compile_expression(&mut self, expression: Expression) -> miette::Result<(), CompilerError> {
+        let span = expression.span();
+        self.last_span = span;
         match expression {
             Expression::Identifier(id) => {
                 let (location, _) = self.resolve_symbol(&id.name).ok_or_else(|| {
@@ -474,33 +498,35 @@ impl<'a> Compiler<'a> {
                     }
                 })?;
 
-                self.emit_get_op_for_location(location, &id.name);
+                self.emit_get_op_for_location(location, &id.name, id.span);
             }
 
             Expression::StringLiteral(s) => {
                 let idx = self.chunk.add_constant(PrimitiveValue::String(s.value));
-                self.emit_constant(idx);
+                self.emit_constant(idx, s.span);
             }
             Expression::Grouped(g) => {
                 self.compile_expression(*g.expression)?;
             }
             Expression::Binary(b) => {
+                let op_span = b.span;
                 self.compile_expression(*b.left)?;
                 self.compile_expression(*b.right)?;
                 match b.operator {
-                    BinaryOperator::Plus => self.chunk.write_byte(Opcode::Add as u8),
-                    BinaryOperator::EqEq => self.chunk.write_byte(Opcode::Equal as u8),
-                    BinaryOperator::BangEq => self.chunk.write_byte(Opcode::NotEqual as u8),
-                    BinaryOperator::Lt => self.chunk.write_byte(Opcode::Less as u8),
-                    BinaryOperator::Gt => self.chunk.write_byte(Opcode::Greater as u8),
-                    BinaryOperator::Geq => self.chunk.write_byte(Opcode::Geq as u8),
+                    BinaryOperator::Plus => self.chunk.write_byte(Opcode::Add as u8, op_span),
+                    BinaryOperator::EqEq => self.chunk.write_byte(Opcode::Equal as u8, op_span),
+                    BinaryOperator::BangEq => self.chunk.write_byte(Opcode::NotEqual as u8, op_span),
+                    BinaryOperator::Lt => self.chunk.write_byte(Opcode::Less as u8, op_span),
+                    BinaryOperator::Gt => self.chunk.write_byte(Opcode::Greater as u8, op_span),
+                    BinaryOperator::Geq => self.chunk.write_byte(Opcode::Geq as u8, op_span),
                 }
             }
             Expression::NumberLiteral(n) => {
                 let idx = self.chunk.add_constant(PrimitiveValue::Number(n.value));
-                self.emit_constant(idx);
+                self.emit_constant(idx, n.span);
             }
             Expression::FunctionCall(fc) => {
+                let span = fc.span;
                 if let Expression::Identifier(Identifier { ref name, .. }) = *fc.callee {
                     if name == "log" {
                         if fc.arguments.is_empty() {
@@ -517,8 +543,8 @@ impl<'a> Compiler<'a> {
                             self.compile_expression(arg.clone())?;
                         }
 
-                        self.chunk.write_byte(Opcode::Log as u8);
-                        self.chunk.write_byte(fc.arguments.len() as u8);
+                        self.chunk.write_byte(Opcode::Log as u8, span);
+                        self.chunk.write_byte(fc.arguments.len() as u8, span);
 
                         return Ok(());
                     }
@@ -531,20 +557,20 @@ impl<'a> Compiler<'a> {
                     self.compile_expression(arg)?;
                 }
 
-                self.chunk.write_byte(Opcode::Call as u8);
-                self.chunk.write_byte(arg_count as u8);
+                self.chunk.write_byte(Opcode::Call as u8, span);
+                self.chunk.write_byte(arg_count as u8, span);
             }
         }
         Ok(())
     }
 
-    fn emit_constant(&mut self, idx: usize) {
+    fn emit_constant(&mut self, idx: usize, span: SourceSpan) {
         if idx > 255 {
-            self.chunk.write_byte(Opcode::Constant16 as u8);
-            self.chunk.write_u16(idx as u16);
+            self.chunk.write_byte(Opcode::Constant16 as u8, span);
+            self.chunk.write_u16(idx as u16, span);
         } else {
-            self.chunk.write_byte(Opcode::Constant as u8);
-            self.chunk.write_byte(idx as u8);
+            self.chunk.write_byte(Opcode::Constant as u8, span);
+            self.chunk.write_byte(idx as u8, span);
         }
     }
 }

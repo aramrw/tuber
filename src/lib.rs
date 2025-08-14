@@ -1,6 +1,8 @@
 use logos::{Logos, SpannedIter};
 use miette::{Diagnostic, NamedSource, SourceSpan};
+use parking_lot::RwLock;
 use std::iter::Peekable;
+use std::sync::LazyLock;
 use thiserror::Error;
 
 mod ast;
@@ -17,6 +19,15 @@ pub use crate::vm::VM;
 pub use crate::ast::Program;
 pub use crate::parser::{PaperParser, ParserError};
 
+// Placed SourceContext and the static here to be accessible across the crate
+pub struct SourceContext {
+    pub file_name: String,
+    pub source: String,
+}
+
+pub static SOURCE_CONTEXT: LazyLock<RwLock<Option<SourceContext>>> =
+    LazyLock::new(|| RwLock::new(None));
+
 #[derive(Error, Debug, Diagnostic)]
 #[error("Lexing error")]
 #[diagnostic(code(paper::lexer::error))]
@@ -24,15 +35,10 @@ pub enum LexerError {
     #[error("Invalid Token")]
     #[diagnostic(help("The character(s) do not make up a token."))]
     InvalidToken {
-        // This tells miette where to get the code snippet from
         #[source_code]
         src: NamedSource<String>,
-
         #[label("Invalid token here")]
         span: SourceSpan,
-        // This field is no longer needed since NamedSource holds the filename.
-        // You can remove it.
-        // file_name: String,
     },
 }
 
@@ -83,7 +89,9 @@ fn process_indentation(
             let current_indent = next_line.chars().take_while(|&c| c == ' ').count();
             let last_indent = *indent_stack.last().unwrap();
 
-            let new_span = (span.start, 1).into(); // A reasonable span for new tokens
+            // *** THIS IS THE FIX ***
+            // `span` from `logos` is a Range, so we use `.start` to get the offset.
+            let new_span = (span.start, 1).into();
 
             if current_indent > last_indent {
                 indent_stack.push(current_indent);

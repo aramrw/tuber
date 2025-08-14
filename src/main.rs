@@ -1,6 +1,6 @@
 use clap::Parser;
 use miette::GraphicalTheme;
-use paperc::{lex, Compiler, PaperParser, VM};
+use paperc::{lex, Compiler, PaperParser, SourceContext, VM, SOURCE_CONTEXT}; // Updated imports
 use std::fs;
 use std::path::PathBuf;
 
@@ -30,17 +30,23 @@ fn main() -> miette::Result<()> {
             e.to_string()
         )
     })?;
-    let tokens = lex(&input, &file_name)?;
-    let mut parser = PaperParser::new(tokens.as_slice(), &input, &file_name);
+
+    // Set the global source context for miette error reporting
+    *SOURCE_CONTEXT.write() = Some(SourceContext {
+        file_name: file_name.to_string(),
+        source: input.clone(),
+    });
+
+    let file_name_str = file_name.to_string();
+    let tokens = lex(&input, &file_name_str)?;
+    let mut parser = PaperParser::new(&tokens);
     let program = parser.parse_program()?;
 
-    // compile
-    let compiler = Compiler::new(&input, &file_name);
+    let compiler = Compiler::new(&input, &file_name_str);
     let function = compiler.compile(program)?;
 
-    let mut vm = VM::new(Box::new(function));
-    vm.run()
-        .map_err(|e| miette::miette!("Runtime error: {}", e))?;
+    let mut vm = VM::new(function.into());
+    vm.run()?; // This will now correctly propagate RuntimeError
 
     Ok(())
 }
