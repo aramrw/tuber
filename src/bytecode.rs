@@ -44,12 +44,13 @@ pub struct Function {
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Display)]
 pub enum PrimitiveValue {
     Null,
     Boolean(bool),
     Number(f64),
     String(String),
+    #[display("<box<function>>")]
     Function(Box<Function>),
 }
 

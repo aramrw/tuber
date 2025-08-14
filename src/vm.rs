@@ -504,7 +504,7 @@ impl VM {
                     let format_args = &self.stack[arg_start_index + 1..];
                     for arg in format_args {
                         if let Some(pos) = format_string.find("{}") {
-                            let arg_str = format!("{:?}", arg);
+                            let arg_str = format!("{arg}");
                             format_string.replace_range(pos..pos + 2, &arg_str);
                         } else {
                             break;
@@ -583,7 +583,8 @@ impl VM {
                             span,
                         })
                     })?;
-                    self.stack.push(value);
+                    let is_falsey = self.is_falsey(&value);
+                    self.stack.push(PrimitiveValue::Boolean(is_falsey));
                 }
                 Opcode::Less => {
                     let b = self.pop_number()?;

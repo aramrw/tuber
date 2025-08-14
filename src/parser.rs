@@ -3,8 +3,35 @@ use miette::{NamedSource, SourceSpan};
 
 use crate::SOURCE_CONTEXT;
 use crate::ast::{
-    self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator, BreakStatement, Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement, IndexExpression, LetStatement, LoopStatement, NumberLiteral, Program, ReturnStatement, Statement, StringLiteral, WhileStatement
-}; // Import the static context
+    self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator,
+    BreakStatement, Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement,
+    IndexExpression, LetStatement, LoopStatement, NumberLiteral, Program, ReturnStatement,
+    Statement, StringLiteral, WhileStatement,
+};
+
+fn unescape_string(s: &str) -> String {
+    let mut unescaped = String::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => unescaped.push('\n'),
+                Some('t') => unescaped.push('\t'),
+                Some('r') => unescaped.push('\r'),
+                Some('\\') => unescaped.push('\\'),
+                Some('"') => unescaped.push('"'),
+                Some(other) => {
+                    unescaped.push('\\');
+                    unescaped.push(other);
+                }
+                None => unescaped.push('\\'),
+            }
+        } else {
+            unescaped.push(c);
+        }
+    }
+    unescaped
+}
 
 #[derive(Logos, Debug, PartialEq, Clone)]
 #[logos(skip(r"(//[^\n]*)"))]
@@ -83,7 +110,10 @@ pub enum PaperToken {
     #[token("while")]
     While,
 
-    #[regex(r#""([^"]*)""#, |lex| lex.slice()[1..lex.slice().len() - 1].to_string())]
+    #[regex(r#""([^"]*)""#, |lex| {
+        let content = &lex.slice()[1..lex.slice().len() - 1];
+        unescape_string(content)
+    })]
     String(String),
 
     #[regex(r"[0-9]+(\.[0-9]+)?", |lex| lex.slice().parse().ok())]
