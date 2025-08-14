@@ -128,15 +128,43 @@ impl<'a> Compiler<'a> {
         Ok(main_script)
     }
 
+    fn add_local(
+        &mut self,
+        name: String,
+        span: SourceSpan,
+        mutable: bool,
+    ) -> miette::Result<(), CompilerError> {
+        if let Some(local) = self
+            .locals
+            .iter()
+            .rev()
+            .find(|l| l.depth == self.scope_depth && l.name == name)
+        {
+            return Err(CompilerError::VariableAlreadyDeclared {
+                name: local.name.clone(),
+                span,
+                src: NamedSource::new(self.file_name, self.source.to_string()),
+            });
+        }
+
+        self.locals.push(Local {
+            name,
+            depth: self.scope_depth,
+            mutable, // Use the passed-in mutable flag
+        });
+        Ok(())
+    }
+
     fn compile_function_statement(
         &mut self,
         func: FunctionDeclarationStatement,
     ) -> miette::Result<(), CompilerError> {
         let mut func_compiler = Compiler::new(self.source, self.file_name);
+        func_compiler.globals = self.globals.clone();
         func_compiler.begin_scope();
 
         for p in &func.parameters {
-            func_compiler.add_local(p.name.clone(), p.span)?;
+            func_compiler.add_local(p.name.clone(), p.span, false)?;
         }
 
         for stmt in func.body {
@@ -204,28 +232,6 @@ impl<'a> Compiler<'a> {
         }
 
         None
-    }
-
-    fn add_local(&mut self, name: String, span: SourceSpan) -> miette::Result<(), CompilerError> {
-        if let Some(local) = self
-            .locals
-            .iter()
-            .rev()
-            .find(|l| l.depth == self.scope_depth && l.name == name)
-        {
-            return Err(CompilerError::VariableAlreadyDeclared {
-                name: local.name.clone(),
-                span,
-                src: NamedSource::new(self.file_name, self.source.to_string()),
-            });
-        }
-
-        self.locals.push(Local {
-            name,
-            depth: self.scope_depth,
-            mutable: false, // For now, params are immutable
-        });
-        Ok(())
     }
 
     fn compile_statement(&mut self, statement: Statement) -> miette::Result<(), CompilerError> {

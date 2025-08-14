@@ -1,8 +1,5 @@
-// the computer picks a "secret" number.
 let secret_number = 77;
 
-// a function to check a single guess.
-// it returns true if the guess was correct, otherwise false.
 fn check_guess(guess, secret): 
     if guess == secret:
         log("you guessed it! the number was {}.\n", secret);
@@ -17,7 +14,6 @@ fn check_guess(guess, secret):
     -> false;
 
 
-// --- the main game logic ---
 fn main():
     log("i'm thinking of a number...\n");
 
