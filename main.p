@@ -1,15 +1,12 @@
-let mut count = 0;
-count = count + 1;
+let mut count = 0.0;
+count = count + 1.0;
 
 let x = 1;
-if x == count:
-	log("[adding is working]");
+if x == count: {
+    log("[adding is working]");
+}
 
-while count < 10:
-	log("{}", count);
-	count += 1;
-
-log("counted to 500");
-log("this language does not have for loops");
-
-
+while count < 10.0: {
+    log("{}", count);
+    count += 1;
+}

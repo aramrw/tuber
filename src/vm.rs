@@ -272,9 +272,21 @@ impl VM {
                     let a = self.stack.pop().ok_or("Stack underflow")?;
                     self.stack.push(PrimitiveValue::Boolean(a != b));
                 }
-                Opcode::Less => self.binary_op(|a, b| if a < b { 1.0 } else { 0.0 })?,
-                Opcode::Greater => self.binary_op(|a, b| if a > b { 1.0 } else { 0.0 })?,
-                Opcode::Geq => self.binary_op(|a, b| if a >= b { 1.0 } else { 0.0 })?,
+                Opcode::Less => {
+                    let b = self.pop_number()?;
+                    let a = self.pop_number()?;
+                    self.stack.push(PrimitiveValue::Boolean(a < b));
+                }
+                Opcode::Greater => {
+                    let b = self.pop_number()?;
+                    let a = self.pop_number()?;
+                    self.stack.push(PrimitiveValue::Boolean(a > b));
+                }
+                Opcode::Geq => {
+                    let b = self.pop_number()?;
+                    let a = self.pop_number()?;
+                    self.stack.push(PrimitiveValue::Boolean(a >= b));
+                }
             }
         }
     }
