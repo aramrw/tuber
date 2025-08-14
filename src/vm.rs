@@ -146,7 +146,7 @@ impl VM {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => return Err("Expected string as global name".into()),
                     };
-                    let val = self.stack.last().ok_or("Stack underflow for set")?.clone();
+                    let val = self.stack.pop().ok_or("Stack underflow for set")?;
                     if self.globals.insert(name.clone(), val).is_none() {
                         self.globals.remove(&name);
                         return Err(format!("Undefined variable '{}'", name));
@@ -158,7 +158,7 @@ impl VM {
                         PrimitiveValue::String(s) => s.clone(),
                         _ => return Err("Expected string as global name".into()),
                     };
-                    let val = self.stack.last().ok_or("Stack underflow for set")?.clone();
+                    let val = self.stack.pop().ok_or("Stack underflow for set")?;
                     if self.globals.insert(name.clone(), val).is_none() {
                         self.globals.remove(&name);
                         return Err(format!("Undefined variable '{}'", name));

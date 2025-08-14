@@ -143,21 +143,22 @@ pub struct PaperParser<'a> {
 impl<'a> PaperParser<'a> {
     fn parse_while_statement(&mut self) -> miette::Result<Statement, ParserError> {
         let (_, while_span) = self.expect(PaperToken::While)?;
-        self.expect(PaperToken::VerticalBar)?;
         let condition = self.parse_expression()?;
-        self.expect(PaperToken::VerticalBar)?;
         self.expect(PaperToken::Colon)?;
-        // allow a { after a while loops colon if they want
-        if self.expect(PaperToken::RightBrace).is_ok() {}
 
-        let mut body = Vec::new();
-        while !self
-            .peek()
-            .map_or(true, |(t, _)| *t == PaperToken::RightBrace)
-        {
-            body.push(self.parse_statement()?);
-        }
-        let (_, end_span) = self.expect(PaperToken::RightBrace)?;
+        let (body, end_span) = if self.peek().map_or(false, |(t, _)| *t == PaperToken::LeftBrace) {
+            self.expect(PaperToken::LeftBrace)?;
+            let mut statements = Vec::new();
+            while !self.peek().map_or(true, |(t, _)| *t == PaperToken::RightBrace) {
+                statements.push(self.parse_statement()?);
+            }
+            let (_, end_span) = self.expect(PaperToken::RightBrace)?;
+            (statements, end_span)
+        } else {
+            let statement = self.parse_statement()?;
+            let end_span = statement.span();
+            (vec![statement], end_span)
+        };
 
         Ok(Statement::While(WhileStatement {
             condition,
@@ -214,6 +215,7 @@ impl<'a> PaperParser<'a> {
     }
 
     fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {
+        println!("!!! Parsing statement, next token is {:?}", self.peek());
         match self.peek() {
             Some((PaperToken::Fn, _)) => Ok(Statement::Function(self.parse_function_statement()?)),
             Some((PaperToken::Return, _)) => Ok(Statement::Return(self.parse_return_statement()?)),
