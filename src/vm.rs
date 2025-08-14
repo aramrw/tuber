@@ -303,7 +303,8 @@ impl VM {
                             }));
                         }
                     };
-                    let val = self.stack.pop().ok_or_else(|| {
+                    // --- FIX: Use .last().cloned() to PEEK instead of POP ---
+                    let val = self.stack.last().cloned().ok_or_else(|| {
                         let (src, span) = self.get_context();
                         self.error(RuntimeError::GeneralError {
                             message: "Stack underflow for set".into(),
@@ -335,7 +336,8 @@ impl VM {
                             }));
                         }
                     };
-                    let val = self.stack.pop().ok_or_else(|| {
+                    // --- FIX: Use .last().cloned() to PEEK instead of POP ---
+                    let val = self.stack.last().cloned().ok_or_else(|| {
                         let (src, span) = self.get_context();
                         self.error(RuntimeError::GeneralError {
                             message: "Stack underflow for set".into(),

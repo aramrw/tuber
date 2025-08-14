@@ -46,7 +46,7 @@ fn main() -> miette::Result<()> {
     let function = compiler.compile(program)?;
 
     let mut vm = VM::new(function.into());
-    vm.run()?; // This will now correctly propagate RuntimeError
+    vm.run()?; 
 
     Ok(())
 }

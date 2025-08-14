@@ -1,6 +1,5 @@
 use crate::ast::*;
 use crate::bytecode::{Chunk, Opcode, PrimitiveValue};
-use crate::compiler::function_calls;
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use std::collections::HashMap;
 use thiserror::Error;
@@ -19,6 +18,16 @@ pub enum CompilerError {
         span: SourceSpan,
     },
 
+    #[error("Call to undefined function '{name}'")]
+    #[diagnostic(help("make sure function is defined or in scope"))]
+    UndefinedFunction {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("function is not in scope")]
+        span: SourceSpan,
+    },
+
     #[error("Cannot assign to immutable variable '{name}'.")]
     #[diagnostic(help("Declare the variable with `let mut` to make it mutable."))]
     ImmutableVariable {
@@ -34,7 +43,7 @@ pub enum CompilerError {
         name: String,
         #[source_code]
         src: NamedSource<String>,
-        #[label("var isn't in scope")]
+        #[label("not in scope")]
         span: SourceSpan,
     },
 
@@ -75,7 +84,7 @@ pub struct Local {
     /// The name of the variable.
     name: String,
     /// The scope depth at which the variable was declared.
-    depth: usize,
+    depth: Option<usize>,
     /// Is the variable mutable?
     mutable: bool,
 }
@@ -135,11 +144,10 @@ impl<'a> Compiler<'a> {
         span: SourceSpan,
         mutable: bool,
     ) -> miette::Result<(), CompilerError> {
-        if let Some(local) = self
-            .locals
-            .iter()
-            .rev()
-            .find(|l| l.depth == self.scope_depth && l.name == name)
+        if let Some(local) =
+            self.locals.iter().rev().find(|l| {
+                l.depth.is_some() && l.depth.unwrap() == self.scope_depth && l.name == name
+            })
         {
             return Err(CompilerError::VariableAlreadyDeclared {
                 name: local.name.clone(),
@@ -150,10 +158,16 @@ impl<'a> Compiler<'a> {
 
         self.locals.push(Local {
             name,
-            depth: self.scope_depth,
-            mutable, // Use the passed-in mutable flag
+            depth: None, // Mark as uninitialized for now
+            mutable,
         });
         Ok(())
+    }
+
+    fn mark_local_initialized(&mut self) {
+        if let Some(local) = self.locals.last_mut() {
+            local.depth = Some(self.scope_depth);
+        }
     }
 
     fn compile_function_statement(
@@ -207,7 +221,8 @@ impl<'a> Compiler<'a> {
     fn end_scope(&mut self, span: SourceSpan) {
         self.scope_depth -= 1;
         // Pop all local variables that are now out of scope.
-        while !self.locals.is_empty() && self.locals.last().unwrap().depth > self.scope_depth {
+        while !self.locals.is_empty() && self.locals.last().unwrap().depth > self.scope_depth.into()
+        {
             self.chunk.write_byte(Opcode::Pop as u8, span);
             self.locals.pop();
         }
@@ -224,6 +239,11 @@ impl<'a> Compiler<'a> {
             .rev()
             .find(|(_, l)| l.name == name)
         {
+            // If the variable is found but has no depth, it's being used in its own initializer.
+            // We treat it as not found, which will trigger an UndefinedVariable error.
+            if local.depth.is_none() {
+                return None;
+            }
             return Some((SymbolLocation::Local(slot), local.mutable));
         }
 
@@ -251,7 +271,15 @@ impl<'a> Compiler<'a> {
                 self.end_scope(span);
             }
             Statement::Let(ls) => {
+                // 1. Declare the variable first (adds it as "uninitialized")
+                if self.scope_depth > 0 {
+                    self.add_local(ls.name.name.clone(), ls.name.span, ls.mutable)?;
+                }
+
+                // 2. Compile the initializer expression
                 self.compile_expression(ls.value)?;
+
+                // 3. Define the variable (marks it "initialized" or creates global)
                 self.define_variable(&ls.name, ls.mutable);
             }
             // call the fn from "./statements/assignment.rs";
@@ -384,14 +412,11 @@ impl<'a> Compiler<'a> {
     }
 
     fn define_variable(&mut self, name: &Identifier, mutable: bool) {
+        // If we're in a local scope, the variable was already added
+        // to the locals vector (as uninitialized). Now we just mark
+        // it as initialized. The value is already on the stack.
         if self.scope_depth > 0 {
-            // It's a local variable. We just add it to the compiler's list.
-            // The value is assumed to be on the stack.
-            self.locals.push(Local {
-                name: name.name.clone(),
-                depth: self.scope_depth,
-                mutable,
-            });
+            self.mark_local_initialized();
             return;
         }
 

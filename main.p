@@ -1,5 +1,5 @@
-fn main():
-    let mut guess_count = 0;
-    log(type_of(guess_count));
+fn main(): 
+    let mut x = 0;
+		type_of(x);
 
 main();
