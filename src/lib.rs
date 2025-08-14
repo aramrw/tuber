@@ -7,12 +7,12 @@ use thiserror::Error;
 
 mod ast;
 mod bytecode;
-mod compiler;
 mod parser;
 mod vm;
+mod compiler;
 
 pub use crate::bytecode::{Chunk, Opcode, PrimitiveValue};
-pub use crate::compiler::Compiler;
+pub use crate::compiler::compile::Compiler;
 use crate::parser::PaperToken;
 pub use crate::vm::VM;
 

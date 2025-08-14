@@ -60,7 +60,7 @@ pub enum RuntimeError {
 
 impl VM {
     fn is_falsey(&self, value: &PrimitiveValue) -> bool {
-        matches!(value, PrimitiveValue::Null | PrimitiveValue::Boolean(false))
+        matches!(value, PrimitiveValue::Null | PrimitiveValue::Bool(false))
     }
 
     pub fn new(function: Box<Function>) -> Self {
@@ -418,14 +418,15 @@ impl VM {
                             r.push_str(&b_s);
                             self.stack.push(PrimitiveValue::String(r));
                         }
-                        _ => {
+                        (a, b) => {
+                            // The `a` and `b` values are still in scope here
                             let (src, span) = self.get_context();
-                            return Err(self.error(RuntimeError::TypeError {
-                                message: "Operands must be two numbers or two strings for '+'"
-                                    .into(),
-                                src,
-                                span,
-                            }));
+                            let message = format!(
+                                "Cannot add {} to {}. Operands must be two numbers or two strings.",
+                                b.type_name(), // Note: b is popped first, so it's the RHS
+                                a.type_name()
+                            );
+                            return Err(self.error(RuntimeError::TypeError { message, src, span }));
                         }
                     }
                 }
@@ -553,7 +554,7 @@ impl VM {
                             span,
                         })
                     })?;
-                    self.stack.push(PrimitiveValue::Boolean(a == b));
+                    self.stack.push(PrimitiveValue::Bool(a == b));
                 }
                 Opcode::NotEqual => {
                     let b = self.stack.pop().ok_or_else(|| {
@@ -572,7 +573,7 @@ impl VM {
                             span,
                         })
                     })?;
-                    self.stack.push(PrimitiveValue::Boolean(a != b));
+                    self.stack.push(PrimitiveValue::Bool(a != b));
                 }
                 Opcode::Not => {
                     let value = self.stack.pop().ok_or_else(|| {
@@ -584,22 +585,22 @@ impl VM {
                         })
                     })?;
                     let is_falsey = self.is_falsey(&value);
-                    self.stack.push(PrimitiveValue::Boolean(is_falsey));
+                    self.stack.push(PrimitiveValue::Bool(is_falsey));
                 }
                 Opcode::Less => {
                     let b = self.pop_number()?;
                     let a = self.pop_number()?;
-                    self.stack.push(PrimitiveValue::Boolean(a < b));
+                    self.stack.push(PrimitiveValue::Bool(a < b));
                 }
                 Opcode::Greater => {
                     let b = self.pop_number()?;
                     let a = self.pop_number()?;
-                    self.stack.push(PrimitiveValue::Boolean(a > b));
+                    self.stack.push(PrimitiveValue::Bool(a > b));
                 }
                 Opcode::Geq => {
                     let b = self.pop_number()?;
                     let a = self.pop_number()?;
-                    self.stack.push(PrimitiveValue::Boolean(a >= b));
+                    self.stack.push(PrimitiveValue::Bool(a >= b));
                 }
             }
         }

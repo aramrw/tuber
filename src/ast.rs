@@ -20,7 +20,7 @@ pub struct LoopStatement {
 }
 
 #[derive(Debug, PartialEq, Clone)]
-pub struct BooleanLiteral {
+pub struct BoolLiteral {
     pub value: bool,
     pub span: SourceSpan,
 }
@@ -188,7 +188,7 @@ pub enum Expression {
     StringLiteral(StringLiteral),
     FunctionCall(FunctionCallExpression),
     Grouped(GroupedExpression),
-    BooleanLiteral(BooleanLiteral),
+    BoolLiteral(BoolLiteral),
     Unary(UnaryExpression),
     Index(IndexExpression),
 }
@@ -202,7 +202,7 @@ impl Expression {
             Expression::StringLiteral(s) => s.span,
             Expression::FunctionCall(fc) => fc.span,
             Expression::Grouped(g) => g.span,
-            Expression::BooleanLiteral(b) => b.span,
+            Expression::BoolLiteral(b) => b.span,
             Expression::Unary(u) => u.span,
             Expression::Index(i) => i.span,
         }

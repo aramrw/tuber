@@ -770,11 +770,11 @@ impl<'a> PaperParser<'a> {
             PaperToken::String(s) => {
                 Ok(Expression::StringLiteral(StringLiteral { value: s, span }))
             }
-            PaperToken::True => Ok(Expression::BooleanLiteral(ast::BooleanLiteral {
+            PaperToken::True => Ok(Expression::BoolLiteral(ast::BoolLiteral {
                 value: true,
                 span,
             })),
-            PaperToken::False => Ok(Expression::BooleanLiteral(ast::BooleanLiteral {
+            PaperToken::False => Ok(Expression::BoolLiteral(ast::BoolLiteral {
                 value: false,
                 span,
             })),

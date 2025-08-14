@@ -1,4 +1,4 @@
-use crate::ast::{self, *};
+use crate::ast::*;
 use crate::bytecode::{Chunk, Opcode, PrimitiveValue};
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use std::collections::HashMap;
@@ -70,7 +70,7 @@ pub enum CompilerError {
 
 /// Represents a variable in a local scope.
 #[derive(Clone)]
-struct Local {
+pub struct Local {
     /// The name of the variable.
     name: String,
     /// The scope depth at which the variable was declared.
@@ -81,7 +81,7 @@ struct Local {
 
 /// Describes where a symbol was found.
 #[derive(Clone, Copy, Debug)]
-enum SymbolLocation {
+pub enum SymbolLocation {
     Global,
     Local(usize), // The stack slot for the local variable.
 }
@@ -89,12 +89,12 @@ enum SymbolLocation {
 pub struct Compiler<'a> {
     pub chunk: Chunk,
     pub break_points: Vec<Vec<usize>>,
-    globals: HashMap<String, bool>, // We only need to know if it's mutable.
-    locals: Vec<Local>,
-    scope_depth: usize,
-    source: &'a str,
-    file_name: &'a str,
-    last_span: SourceSpan,
+    pub globals: HashMap<String, bool>, // We only need to know if it's mutable.
+    pub locals: Vec<Local>,
+    pub scope_depth: usize,
+    pub source: &'a str,
+    pub file_name: &'a str,
+    pub last_span: SourceSpan,
 }
 
 impl<'a> Compiler<'a> {
@@ -213,7 +213,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// Finds a symbol by searching scopes from the inside out.
-    fn resolve_symbol(&self, name: &str) -> Option<(SymbolLocation, bool)> {
+    pub fn resolve_symbol(&self, name: &str) -> Option<(SymbolLocation, bool)> {
         // Returns (Location, is_mutable)
         // Search locals first (backwards to find the innermost declaration).
         if let Some((slot, local)) = self
@@ -253,44 +253,7 @@ impl<'a> Compiler<'a> {
                 self.compile_expression(ls.value)?;
                 self.define_variable(&ls.name, ls.mutable);
             }
-            Statement::Assignment(assign) => {
-                let (location, is_mutable) =
-                    self.resolve_symbol(&assign.name.name).ok_or_else(|| {
-                        CompilerError::UndefinedVariable {
-                            name: assign.name.name.clone(),
-                            span: assign.name.span,
-                            src: NamedSource::new(self.file_name, self.source.to_string()),
-                        }
-                    })?;
-
-                if !is_mutable {
-                    return Err(CompilerError::ImmutableVariable {
-                        name: assign.name.name,
-                        span: assign.name.span,
-                        src: NamedSource::new(self.file_name, self.source.to_string()),
-                    });
-                }
-
-                match assign.operator {
-                    AssignmentOperator::Assign => {
-                        self.compile_expression(assign.value)?;
-                    }
-                    AssignmentOperator::PlusAssign => {
-                        // Get current value
-                        self.emit_get_op_for_location(
-                            location,
-                            &assign.name.name,
-                            assign.name.span,
-                        );
-                        // Compile RHS value and add
-                        self.compile_expression(assign.value)?;
-                        self.chunk.write_byte(Opcode::Add as u8, assign.span);
-                    }
-                }
-
-                // Set the final value
-                self.emit_set_op_for_location(location, assign.name.name, assign.span);
-            }
+            Statement::Assignment(assign) => {}
             Statement::If(if_stmt) => {
                 let span = if_stmt.span;
                 self.compile_expression(if_stmt.condition)?;
@@ -441,7 +404,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn emit_get_op_for_location(&mut self, location: SymbolLocation, name: &str, span: SourceSpan) {
+    pub fn emit_get_op_for_location(&mut self, location: SymbolLocation, name: &str, span: SourceSpan) {
         match location {
             SymbolLocation::Local(slot) => {
                 if slot > 255 {
@@ -467,7 +430,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn emit_set_op_for_location(
+    pub fn emit_set_op_for_location(
         &mut self,
         location: SymbolLocation,
         name: String,
@@ -496,7 +459,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn compile_expression(&mut self, expression: Expression) -> miette::Result<(), CompilerError> {
+    pub fn compile_expression(&mut self, expression: Expression) -> miette::Result<(), CompilerError> {
         let span = expression.span();
         self.last_span = span;
         match expression {
@@ -532,8 +495,8 @@ impl<'a> Compiler<'a> {
                     }
                 }
             }
-            Expression::BooleanLiteral(b) => {
-                let idx = self.chunk.add_constant(PrimitiveValue::Boolean(b.value));
+            Expression::BoolLiteral(b) => {
+                let idx = self.chunk.add_constant(PrimitiveValue::Bool(b.value));
                 self.emit_constant(idx, b.span);
             }
 

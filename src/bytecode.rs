@@ -34,7 +34,7 @@ pub enum Opcode {
     GetLocal16,
     SetLocal16,
     Call,
-    Index, 
+    Index,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -47,11 +47,22 @@ pub struct Function {
 #[derive(Debug, Clone, PartialEq, Display)]
 pub enum PrimitiveValue {
     Null,
-    Boolean(bool),
+    Bool(bool),
     Number(f64),
     String(String),
-    #[display("<box<function>>")]
+    #[display("<fn {name}>", name = "_0.name")]
     Function(Box<Function>),
+}
+impl PrimitiveValue {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            PrimitiveValue::Null => "<null>",
+            PrimitiveValue::Bool(_) => "bool",
+            PrimitiveValue::Number(_) => "number",
+            PrimitiveValue::String(_) => "string",
+            PrimitiveValue::Function(_) => "fn",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
