@@ -1,5 +1,6 @@
 use crate::ast::*;
 use crate::bytecode::{Chunk, Opcode, PrimitiveValue};
+use crate::compiler::function_calls;
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use std::collections::HashMap;
 use thiserror::Error;
@@ -539,42 +540,14 @@ impl<'a> Compiler<'a> {
                 let idx = self.chunk.add_constant(PrimitiveValue::Number(n.value));
                 self.emit_constant(idx, n.span);
             }
-            Expression::FunctionCall(fc) => {
-                let span = fc.span;
-                if let Expression::Identifier(Identifier { ref name, .. }) = *fc.callee {
-                    if name == "log" {
-                        // ... argument checking ...
-
-                        for arg in &fc.arguments {
-                            self.compile_expression(arg.clone())?;
-                        }
-
-                        self.chunk.write_byte(Opcode::Log as u8, span);
-                        self.chunk.write_byte(fc.arguments.len() as u8, span);
-
-                        // An expression MUST leave a value on the stack. log returns null.
-                        let null_idx = self.chunk.add_constant(PrimitiveValue::Null);
-                        self.emit_constant(null_idx, span);
-
-                        return Ok(());
-                    }
-                }
-
-                // Generic function call logic
-                self.compile_expression(*fc.callee)?;
-                let arg_count = fc.arguments.len();
-                for arg in fc.arguments {
-                    self.compile_expression(arg)?;
-                }
-
-                self.chunk.write_byte(Opcode::Call as u8, span);
-                self.chunk.write_byte(arg_count as u8, span);
+            Expression::FunctionCall(function_call_expression) => {
+                self.function_call_expression_branch(function_call_expression)?;
             }
         }
         Ok(())
     }
 
-    fn emit_constant(&mut self, idx: usize, span: SourceSpan) {
+    pub fn emit_constant(&mut self, idx: usize, span: SourceSpan) {
         if idx > 255 {
             self.chunk.write_byte(Opcode::Constant16 as u8, span);
             self.chunk.write_u16(idx as u16, span);

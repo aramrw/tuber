@@ -1,6 +1,6 @@
 use crate::SOURCE_CONTEXT;
 use crate::bytecode::{Function, Opcode, PrimitiveValue};
-use miette::{Diagnostic, NamedSource, SourceSpan};
+use miette::{NamedSource, SourceSpan};
 use num_traits::FromPrimitive;
 use std::collections::HashMap;
 use thiserror::Error;
@@ -251,6 +251,7 @@ impl VM {
                                 message: "Expected string as global name".into(),
                                 src,
                                 span,
+                                label: "Expected a string here".to_string(),
                             }));
                         }
                     };
@@ -274,6 +275,7 @@ impl VM {
                                 message: "Expected string as global name".into(),
                                 src,
                                 span,
+                                label: "Expected a string here".to_string(),
                             }));
                         }
                     };
@@ -297,6 +299,7 @@ impl VM {
                                 message: "Expected string as global name".into(),
                                 src,
                                 span,
+                                label: "Expected a string here".to_string(),
                             }));
                         }
                     };
@@ -328,6 +331,7 @@ impl VM {
                                 message: "Expected string as global name".into(),
                                 src,
                                 span,
+                                label: "Expected a string here".to_string(),
                             }));
                         }
                     };
@@ -359,6 +363,7 @@ impl VM {
                                 message: "Expected string as global name".into(),
                                 src,
                                 span,
+                                label: "Expected a string here".to_string(),
                             }));
                         }
                     };
@@ -382,6 +387,7 @@ impl VM {
                                 message: "Expected string as global name".into(),
                                 src,
                                 span,
+                                label: "Expected a string here".to_string(),
                             }));
                         }
                     };
@@ -483,6 +489,7 @@ impl VM {
                                 message: "Can only index strings with numbers for now.".into(),
                                 src,
                                 span,
+                                label: "This type cannot be indexed".to_string(),
                             }));
                         }
                     }
@@ -514,6 +521,7 @@ impl VM {
                                 message: "First argument to log must be a format string.".into(),
                                 src,
                                 span,
+                                label: "Expected a string here".to_string(),
                             }));
                         }
                     };
@@ -526,7 +534,7 @@ impl VM {
                             break;
                         }
                     }
-                    print!("{format_string}");
+                    println!("{format_string}");
                     for _ in 0..arg_count {
                         self.stack.pop();
                     }
@@ -617,6 +625,19 @@ impl VM {
                     let a = self.pop_number()?;
                     self.stack.push(PrimitiveValue::Bool(a >= b));
                 }
+                Opcode::TypeOf => {
+                    let value = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow on TypeOf".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    let type_name = value.type_name();
+                    self.stack
+                        .push(PrimitiveValue::String(type_name.to_string()));
+                }
             }
         }
     }
@@ -651,6 +672,7 @@ impl VM {
                     message: "Expected a number on the stack".into(),
                     src,
                     span,
+                    label: "Expected a number here".to_string(),
                 }))
             }
         }

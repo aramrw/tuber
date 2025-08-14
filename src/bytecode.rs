@@ -35,6 +35,7 @@ pub enum Opcode {
     SetLocal16,
     Call,
     Index,
+    TypeOf,
 }
 
 #[derive(Debug, Clone, PartialEq)]
