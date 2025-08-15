@@ -44,9 +44,9 @@ fn main() -> miette::Result<()> {
     //// e// println! ("Main: Program before compilation: {program:?}", program = program);
 
     let compiler = Compiler::new(&input, &file_name_str);
-    let function = compiler.compile(program)?;
+    let (function, heap) = compiler.compile(program)?;
 
-    let mut vm = VM::new(function.into());
+    let mut vm = VM::new(function.into(), heap);
     vm.run()?; 
 
     Ok(())

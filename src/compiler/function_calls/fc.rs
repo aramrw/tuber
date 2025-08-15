@@ -1,8 +1,8 @@
-use std::error::Error;
-
-use miette::NamedSource;
-
-use crate::{Opcode, Value, ast::{Expression, FunctionCallExpression, Identifier}, compiler::compile::{Compiler, CompilerError, BuiltinFunction},};
+use crate::{
+    Opcode, Value,
+    ast::{Expression, FunctionCallExpression, Identifier},
+    compiler::compile::{BuiltinFunction, Compiler, CompilerError},
+};
 
 impl<'a> Compiler<'a> {
     pub fn function_call_expression_branch(
@@ -23,8 +23,11 @@ impl<'a> Compiler<'a> {
                         self.chunk.write_byte(Opcode::Log as u8, span);
                         self.chunk.write_byte(fce.arguments.len() as u8, span);
 
-                        let null_idx = self.chunk.add_constant(Value::Null);
-                        self.emit_constant(null_idx, span);
+                        // --- THE FIX ---
+                        // Remove this workaround. The VM's Opcode::Log now handles pushing
+                        // the return value, making the implementation cleaner and more robust.
+                        // let null_idx = self.chunk.add_constant(Value::Null);
+                        // self.emit_constant(null_idx, span);
 
                         return Ok(());
                     }

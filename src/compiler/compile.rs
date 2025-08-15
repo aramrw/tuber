@@ -148,7 +148,7 @@ impl<'a> Compiler<'a> {
     pub fn compile(
         mut self,
         program: Program,
-    ) -> miette::Result<crate::bytecode::Function, CompilerError> {
+    ) -> miette::Result<(crate::bytecode::Function, Heap), CompilerError> {
         for stmt in program.statements {
             self.last_span = stmt.span();
             self.compile_statement(stmt.clone())?;
@@ -159,7 +159,7 @@ impl<'a> Compiler<'a> {
             arity: 0,
             chunk: self.chunk,
         };
-        Ok(main_script)
+        Ok((main_script, self.heap))
     }
 
     fn add_local(

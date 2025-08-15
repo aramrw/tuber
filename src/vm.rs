@@ -68,6 +68,21 @@ impl VM {
         matches!(value, Value::Null | Value::Bool(false))
     }
 
+    fn format_value(&self, value: &Value) -> String {
+        match value {
+            Value::Null => "null".to_string(),
+            Value::Bool(b) => b.to_string(),
+            Value::Number(n) => n.to_string(),
+            Value::Object(idx) => {
+                // This is the magic: it looks up the object in the heap
+                match &self.heap.objects[*idx] {
+                    Object::String(s) => s.clone(),
+                    Object::Function(f) => format!("<fn {}>", f.name),
+                }
+            }
+        }
+    }
+
     pub fn new(main_function: Box<Function>, heap: Heap) -> Self {
         // <-- CHANGE SIGNATURE
         let mut vm_heap = heap;
@@ -270,7 +285,19 @@ impl VM {
                 Opcode::DefineGlobal => {
                     let idx = self.read_byte() as usize;
                     let name = match self.read_constant(idx) {
-                        Value::String(s) => s.clone(),
+                        Value::Object(idx) => {
+                            if let Object::String(s) = &self.heap.objects[*idx] {
+                                s.clone()
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Expected string as global name".into(),
+                                    src,
+                                    span,
+                                    label: "Expected a string here".to_string(),
+                                }));
+                            }
+                        }
                         _ => {
                             let (src, span) = self.get_context();
                             return Err(self.error(RuntimeError::TypeError {
@@ -294,7 +321,19 @@ impl VM {
                 Opcode::DefineGlobal16 => {
                     let idx = self.read_u16() as usize;
                     let name = match self.read_constant(idx) {
-                        Value::String(s) => s.clone(),
+                        Value::Object(idx) => {
+                            if let Object::String(s) = &self.heap.objects[*idx] {
+                                s.clone()
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Expected string as global name".into(),
+                                    src,
+                                    span,
+                                    label: "Expected a string here".to_string(),
+                                }));
+                            }
+                        }
                         _ => {
                             let (src, span) = self.get_context();
                             return Err(self.error(RuntimeError::TypeError {
@@ -318,7 +357,19 @@ impl VM {
                 Opcode::SetGlobal => {
                     let idx = self.read_byte() as usize;
                     let name = match self.read_constant(idx) {
-                        Value::String(s) => s.clone(),
+                        Value::Object(idx) => {
+                            if let Object::String(s) = &self.heap.objects[*idx] {
+                                s.clone()
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Expected string as global name".into(),
+                                    src,
+                                    span,
+                                    label: "Expected a string here".to_string(),
+                                }));
+                            }
+                        }
                         _ => {
                             let (src, span) = self.get_context();
                             return Err(self.error(RuntimeError::TypeError {
@@ -351,7 +402,19 @@ impl VM {
                 Opcode::SetGlobal16 => {
                     let idx = self.read_u16() as usize;
                     let name = match self.read_constant(idx) {
-                        Value::String(s) => s.clone(),
+                        Value::Object(idx) => {
+                            if let Object::String(s) = &self.heap.objects[*idx] {
+                                s.clone()
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Expected string as global name".into(),
+                                    src,
+                                    span,
+                                    label: "Expected a string here".to_string(),
+                                }));
+                            }
+                        }
                         _ => {
                             let (src, span) = self.get_context();
                             return Err(self.error(RuntimeError::TypeError {
@@ -384,7 +447,19 @@ impl VM {
                 Opcode::GetGlobal => {
                     let idx = self.read_byte() as usize;
                     let name = match self.read_constant(idx) {
-                        Value::String(s) => s.clone(),
+                        Value::Object(idx) => {
+                            if let Object::String(s) = &self.heap.objects[*idx] {
+                                s.clone()
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Expected string as global name".into(),
+                                    src,
+                                    span,
+                                    label: "Expected a string here".to_string(),
+                                }));
+                            }
+                        }
                         _ => {
                             let (src, span) = self.get_context();
                             return Err(self.error(RuntimeError::TypeError {
@@ -408,7 +483,19 @@ impl VM {
                 Opcode::GetGlobal16 => {
                     let idx = self.read_u16() as usize;
                     let name = match self.read_constant(idx) {
-                        Value::String(s) => s.clone(),
+                        Value::Object(idx) => {
+                            if let Object::String(s) = &self.heap.objects[*idx] {
+                                s.clone()
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Expected string as global name".into(),
+                                    src,
+                                    span,
+                                    label: "Expected a string here".to_string(),
+                                }));
+                            }
+                        }
                         _ => {
                             let (src, span) = self.get_context();
                             return Err(self.error(RuntimeError::TypeError {
@@ -451,10 +538,24 @@ impl VM {
                         (Value::Number(a_n), Value::Number(b_n)) => {
                             self.stack.push(Value::Number(a_n + b_n))
                         }
-                        (Value::String(a_s), Value::String(b_s)) => {
-                            let mut r = a_s;
-                            r.push_str(&b_s);
-                            self.stack.push(Value::String(r));
+                        (Value::Object(a_idx), Value::Object(b_idx)) => {
+                            if let (Object::String(a_s), Object::String(b_s)) =
+                                (&self.heap.objects[a_idx], &self.heap.objects[b_idx])
+                            {
+                                let mut r = a_s.clone();
+                                r.push_str(b_s);
+                                let new_obj = Object::String(r);
+                                let new_obj_idx = self.heap.add_object(new_obj);
+                                self.stack.push(Value::Object(new_obj_idx));
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Cannot apply '+' operator to these types".into(),
+                                    src,
+                                    span,
+                                    label: "Expected two strings here".to_string(),
+                                }));
+                            }
                         }
                         (l, r) => {
                             let (src, span) = self.get_context();
@@ -498,16 +599,28 @@ impl VM {
                     })?;
 
                     match (callee, index_val) {
-                        (Value::String(s), Value::Number(n)) => {
-                            let idx = n as usize;
-                            if let Some(c) = s.chars().nth(idx) {
-                                self.stack.push(Value::String(c.to_string()));
+                        (Value::Object(s_idx), Value::Number(n)) => {
+                            if let Object::String(s) = &self.heap.objects[s_idx] {
+                                let idx = n as usize;
+                                if let Some(c) = s.chars().nth(idx) {
+                                    let new_obj = Object::String(c.to_string());
+                                    let new_obj_idx = self.heap.add_object(new_obj);
+                                    self.stack.push(Value::Object(new_obj_idx));
+                                } else {
+                                    let (src, span) = self.get_context();
+                                    return Err(self.error(RuntimeError::GeneralError {
+                                        message: format!("Index {idx} out of bounds for string"),
+                                        src,
+                                        span,
+                                    }));
+                                }
                             } else {
                                 let (src, span) = self.get_context();
-                                return Err(self.error(RuntimeError::GeneralError {
-                                    message: format!("Index {idx} out of bounds for string"),
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Can only index strings with numbers for now.".into(),
                                     src,
                                     span,
+                                    label: "This type cannot be indexed".to_string(),
                                 }));
                             }
                         }
@@ -531,42 +644,24 @@ impl VM {
                 }
                 Opcode::Log => {
                     let arg_count = self.read_byte() as usize;
-                    if self.stack.len() < arg_count {
-                        let (src, span) = self.get_context();
-                        return Err(self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow for log arguments.".into(),
-                            src,
-                            span,
-                        }));
-                    }
                     let arg_start_index = self.stack.len() - arg_count;
-                    let format_string_val = &self.stack[arg_start_index];
-                    let mut format_string = match format_string_val {
-                        Value::String(s) => s.clone(),
-                        _ => {
-                            let (src, span) = self.get_context();
-                            return Err(self.error(RuntimeError::TypeError {
-                                message: "First argument to log must be a format string.".into(),
-                                src,
-                                span,
-                                label: "Expected a string here".to_string(),
-                            }));
-                        }
-                    };
-                    let format_args = &self.stack[arg_start_index + 1..];
-                    for arg in format_args {
-                        match format_string.find("{}") {
-                            Some(pos) => {
-                                let arg_str = format!("{arg}");
-                                format_string.replace_range(pos..pos + 2, &arg_str);
-                            }
-                            None => break,
-                        }
+
+                    let mut output_parts = Vec::new();
+                    for i in 0..arg_count {
+                        // Use our helper to format each argument, no matter what type it is
+                        let value_str = self.format_value(&self.stack[arg_start_index + i]);
+                        output_parts.push(value_str);
                     }
-                    println!("{format_string}");
-                    for _ in 0..arg_count {
-                        self.stack.pop();
-                    }
+
+                    println!("{}", output_parts.join(" "));
+
+                    // Pop the arguments off the stack
+                    self.stack.truncate(arg_start_index);
+
+                    // --- THE FIX ---
+                    // An expression opcode should push its result onto the stack.
+                    // Here, log() evaluates to null.
+                    self.stack.push(Value::Null);
                 }
                 Opcode::Jump => {
                     let addr = self.read_u16() as usize;
@@ -664,7 +759,9 @@ impl VM {
                         })
                     })?;
                     let type_name = value.type_name();
-                    self.stack.push(Value::String(type_name.to_string()));
+                    let new_obj = Object::String(type_name.to_string());
+                    let new_obj_idx = self.heap.add_object(new_obj);
+                    self.stack.push(Value::Object(new_obj_idx));
                 }
             }
         }
@@ -716,3 +813,4 @@ impl VM {
         Ok(())
     }
 }
+
