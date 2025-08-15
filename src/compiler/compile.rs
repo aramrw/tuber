@@ -96,19 +96,35 @@ pub enum SymbolLocation {
     Local(usize), // The stack slot for the local variable.
 }
 
+pub enum BuiltinFunction {
+    Log,
+    TypeOf,
+}
+
+#[derive(Clone)]
+pub struct Global {
+    pub mutable: bool,
+}
+
 pub struct Compiler<'a> {
     pub chunk: Chunk,
     pub break_points: Vec<Vec<usize>>,
-    pub globals: HashMap<String, bool>, // We only need to know if it's mutable.
+    pub globals: HashMap<String, Global>,
     pub locals: Vec<Local>,
     pub scope_depth: usize,
     pub source: &'a str,
     pub file_name: &'a str,
     pub last_span: SourceSpan,
+    pub named_source: NamedSource<String>,
+    pub builtins: HashMap<String, BuiltinFunction>,
 }
 
 impl<'a> Compiler<'a> {
     pub fn new(source: &'a str, file_name: &'a str) -> Self {
+        let mut builtins = HashMap::new();
+        builtins.insert("log".to_string(), BuiltinFunction::Log);
+        builtins.insert("type_of".to_string(), BuiltinFunction::TypeOf);
+
         Self {
             chunk: Chunk::new(),
             break_points: vec![],
@@ -118,6 +134,8 @@ impl<'a> Compiler<'a> {
             source,
             file_name,
             last_span: (0, 0).into(),
+            named_source: NamedSource::new(file_name, source.to_string()),
+            builtins,
         }
     }
 
@@ -125,27 +143,13 @@ impl<'a> Compiler<'a> {
         mut self,
         program: Program,
     ) -> miette::Result<crate::bytecode::Function, CompilerError> {
-        let statements_to_compile = if program.statements.len() == 1 {
-            if let Statement::Function(func) = &program.statements[0] {
-                if func.name.name == "main" {
-                    &func.body
-                } else {
-                    &program.statements
-                }
-            } else {
-                &program.statements
-            }
-        } else {
-            &program.statements
-        };
-
-        for stmt in statements_to_compile {
+        for stmt in program.statements {
             self.last_span = stmt.span();
             self.compile_statement(stmt.clone())?;
         }
         self.chunk.write_byte(Opcode::Return as u8, self.last_span);
         let main_script = crate::bytecode::Function {
-            name: "<script>".to_string(),
+            name: "<module>".to_string(), // Changed name to reflect top-level compilation
             arity: 0,
             chunk: self.chunk,
         };
@@ -166,7 +170,7 @@ impl<'a> Compiler<'a> {
             return Err(CompilerError::VariableAlreadyDeclared {
                 name: local.name.clone(),
                 span,
-                src: NamedSource::new(self.file_name, self.source.to_string()),
+                src: self.named_source.clone(),
             });
         }
 
@@ -231,10 +235,13 @@ impl<'a> Compiler<'a> {
     fn end_scope(&mut self, span: SourceSpan) {
         self.scope_depth -= 1;
         // Pop all local variables that are now out of scope.
-        while !self.locals.is_empty() && self.locals.last().unwrap().depth > self.scope_depth.into()
-        {
-            self.chunk.write_byte(Opcode::Pop as u8, span);
-            self.locals.pop();
+        while let Some(local) = self.locals.last() {
+            if local.depth.map_or(false, |d| d > self.scope_depth) {
+                self.chunk.write_byte(Opcode::Pop as u8, span);
+                self.locals.pop();
+            } else {
+                break; // Stop popping when we reach variables from an outer scope
+            }
         }
     }
 
@@ -258,8 +265,8 @@ impl<'a> Compiler<'a> {
         }
 
         // If not found in locals, check globals.
-        if let Some(is_mutable) = self.globals.get(name) {
-            return Some((SymbolLocation::Global, *is_mutable));
+        if let Some(global) = self.globals.get(name) {
+            return Some((SymbolLocation::Global, global.mutable));
         }
 
         None
@@ -284,12 +291,12 @@ impl<'a> Compiler<'a> {
                 if self.scope_depth > 0 {
                     self.add_local(ls.name.name.clone(), ls.name.span, ls.mutable)?;
                 } else if !self.globals.contains_key(&ls.name.name) {
-                    self.globals.insert(ls.name.name.clone(), ls.mutable);
+                    self.globals.insert(ls.name.name.clone(), Global { mutable: ls.mutable });
                 } else {
                     return Err(CompilerError::VariableAlreadyDeclared {
                         name: ls.name.name.clone(),
                         span: ls.name.span,
-                        src: NamedSource::new(self.file_name, self.source.to_string()),
+                        src: self.named_source.clone(),
                     });
                 }
 
@@ -301,9 +308,7 @@ impl<'a> Compiler<'a> {
             Statement::If(if_stmt) => {
                 let span = if_stmt.span;
                 self.compile_expression(if_stmt.condition)?;
-                self.chunk.write_byte(Opcode::JumpIfFalse as u8, span);
-                let then_jump = self.chunk.code.len();
-                self.chunk.write_u16(0, span);
+                let then_jump = self.emit_jump(Opcode::JumpIfFalse, span);
 
                 // Compile then branch in a new scope
                 self.begin_scope();
@@ -312,15 +317,13 @@ impl<'a> Compiler<'a> {
                 }
                 self.end_scope(span);
 
-                let else_jump = self.chunk.code.len();
-                if if_stmt.else_branch.is_some() {
-                    self.chunk.write_byte(Opcode::Jump as u8, span);
-                    self.chunk.write_u16(0, span);
-                }
+                let else_jump = if if_stmt.else_branch.is_some() {
+                    self.emit_jump(Opcode::Jump, span)
+                } else {
+                    0 // Placeholder, will not be used if no else branch
+                };
 
-                let after_then = self.chunk.code.len() as u16;
-                self.chunk.code[then_jump] = (after_then >> 8) as u8;
-                self.chunk.code[then_jump + 1] = (after_then & 0xFF) as u8;
+                self.patch_jump(then_jump);
 
                 if let Some(else_branch) = if_stmt.else_branch {
                     // Compile else branch in a new scope
@@ -329,19 +332,14 @@ impl<'a> Compiler<'a> {
                         self.compile_statement(s)?;
                     }
                     self.end_scope(span);
-
-                    let after_else = self.chunk.code.len() as u16;
-                    self.chunk.code[else_jump] = (after_else >> 8) as u8;
-                    self.chunk.code[else_jump + 1] = (after_else & 0xFF) as u8;
+                    self.patch_jump(else_jump);
                 }
             }
             Statement::While(while_stmt) => {
                 let loop_start = self.chunk.code.len();
                 let span = while_stmt.span;
                 self.compile_expression(while_stmt.condition)?;
-                self.chunk.write_byte(Opcode::JumpIfFalse as u8, span);
-                let exit_jump = self.chunk.code.len();
-                self.chunk.write_u16(0, span);
+                let exit_jump = self.emit_jump(Opcode::JumpIfFalse, span);
 
                 // Compile body in a new scope
                 self.begin_scope();
@@ -352,16 +350,13 @@ impl<'a> Compiler<'a> {
                 self.end_scope(span);
 
                 self.chunk.write_byte(Opcode::Jump as u8, span);
-                self.chunk.write_u16(loop_start as u16, span);
+                self.chunk.write_u16(loop_start as u16, span); // Jump back to the condition
 
-                let after_loop = self.chunk.code.len() as u16;
-                self.chunk.code[exit_jump] = (after_loop >> 8) as u8;
-                self.chunk.code[exit_jump + 1] = (after_loop & 0xFF) as u8;
+                self.patch_jump(exit_jump);
 
                 if let Some(points) = self.break_points.pop() {
                     for point in points {
-                        self.chunk.code[point] = (after_loop >> 8) as u8;
-                        self.chunk.code[point + 1] = (after_loop & 0xFF) as u8;
+                        self.patch_jump(point);
                     }
                 }
             }
@@ -377,13 +372,11 @@ impl<'a> Compiler<'a> {
                 self.end_scope(span);
 
                 self.chunk.write_byte(Opcode::Jump as u8, span);
-                self.chunk.write_u16(loop_start as u16, span);
+                self.chunk.write_u16(loop_start as u16, span); // Jump back to the beginning of the loop
 
-                let after_loop = self.chunk.code.len();
                 if let Some(points) = self.break_points.pop() {
                     for point in points {
-                        self.chunk.code[point] = (after_loop >> 8) as u8;
-                        self.chunk.code[point + 1] = (after_loop & 0xFF) as u8;
+                        self.patch_jump(point);
                     }
                 }
             }
@@ -400,16 +393,14 @@ impl<'a> Compiler<'a> {
                 if self.break_points.is_empty() {
                     return Err(CompilerError::BreakOutsideLoop {
                         span: bs.span,
-                        src: NamedSource::new(self.file_name, self.source.to_string()),
+                        src: self.named_source.clone(),
                     });
                 }
-                self.chunk.write_byte(Opcode::Jump as u8, bs.span);
-                let break_jump_location = self.chunk.code.len();
+                let break_jump_location = self.emit_jump(Opcode::Jump, bs.span);
                 self.break_points
                     .last_mut()
                     .unwrap()
                     .push(break_jump_location);
-                self.chunk.write_u16(0, bs.span);
             }
             Statement::Return(ret) => {
                 let span = ret.span;
@@ -462,25 +453,13 @@ impl<'a> Compiler<'a> {
     ) {
         match location {
             SymbolLocation::Local(slot) => {
-                if slot > 255 {
-                    self.chunk.write_byte(Opcode::GetLocal16 as u8, span);
-                    self.chunk.write_u16(slot as u16, span);
-                } else {
-                    self.chunk.write_byte(Opcode::GetLocal as u8, span);
-                    self.chunk.write_byte(slot as u8, span);
-                }
+                self.emit_byte_or_u16_opcode(Opcode::GetLocal, Opcode::GetLocal16, slot, span);
             }
             SymbolLocation::Global => {
                 let name_idx = self
                     .chunk
                     .add_constant(PrimitiveValue::String(name.to_string()));
-                if name_idx > 255 {
-                    self.chunk.write_byte(Opcode::GetGlobal16 as u8, span);
-                    self.chunk.write_u16(name_idx as u16, span);
-                } else {
-                    self.chunk.write_byte(Opcode::GetGlobal as u8, span);
-                    self.chunk.write_byte(name_idx as u8, span);
-                }
+                self.emit_byte_or_u16_opcode(Opcode::GetGlobal, Opcode::GetGlobal16, name_idx, span);
             }
         }
     }
@@ -493,23 +472,11 @@ impl<'a> Compiler<'a> {
     ) {
         match location {
             SymbolLocation::Local(slot) => {
-                if slot > 255 {
-                    self.chunk.write_byte(Opcode::SetLocal16 as u8, span);
-                    self.chunk.write_u16(slot as u16, span);
-                } else {
-                    self.chunk.write_byte(Opcode::SetLocal as u8, span);
-                    self.chunk.write_byte(slot as u8, span);
-                }
+                self.emit_byte_or_u16_opcode(Opcode::SetLocal, Opcode::SetLocal16, slot, span);
             }
             SymbolLocation::Global => {
                 let name_idx = self.chunk.add_constant(PrimitiveValue::String(name));
-                if name_idx > 255 {
-                    self.chunk.write_byte(Opcode::SetGlobal16 as u8, span);
-                    self.chunk.write_u16(name_idx as u16, span);
-                } else {
-                    self.chunk.write_byte(Opcode::SetGlobal as u8, span);
-                    self.chunk.write_byte(name_idx as u8, span);
-                }
+                self.emit_byte_or_u16_opcode(Opcode::SetGlobal, Opcode::SetGlobal16, name_idx, span);
             }
         }
     }
@@ -534,7 +501,7 @@ impl<'a> Compiler<'a> {
                     CompilerError::UndefinedVariable {
                         name: id.name.clone(),
                         span: id.span,
-                        src: NamedSource::new(self.file_name, self.source.to_string()),
+                        src: self.named_source.clone(),
                     }
                 })?;
 
@@ -592,12 +559,34 @@ impl<'a> Compiler<'a> {
     }
 
     pub fn emit_constant(&mut self, idx: usize, span: SourceSpan) {
-        if idx > 255 {
-            self.chunk.write_byte(Opcode::Constant16 as u8, span);
-            self.chunk.write_u16(idx as u16, span);
+        self.emit_byte_or_u16_opcode(Opcode::Constant, Opcode::Constant16, idx, span);
+    }
+
+    fn emit_byte_or_u16_opcode(
+        &mut self,
+        opcode_byte: Opcode,
+        opcode_u16: Opcode,
+        value: usize,
+        span: SourceSpan,
+    ) {
+        if value > 255 {
+            self.chunk.write_byte(opcode_u16 as u8, span);
+            self.chunk.write_u16(value as u16, span);
         } else {
-            self.chunk.write_byte(Opcode::Constant as u8, span);
-            self.chunk.write_byte(idx as u8, span);
+            self.chunk.write_byte(opcode_byte as u8, span);
+            self.chunk.write_byte(value as u8, span);
         }
+    }
+
+    fn emit_jump(&mut self, opcode: Opcode, span: SourceSpan) -> usize {
+        self.chunk.write_byte(opcode as u8, span);
+        self.chunk.write_u16(0, span); // Placeholder for the jump offset
+        self.chunk.code.len() - 2 // Return the location of the placeholder
+    }
+
+    fn patch_jump(&mut self, jump_location: usize) {
+        let offset = self.chunk.code.len() - jump_location - 2; // -2 for the jump instruction itself
+        self.chunk.code[jump_location] = (offset >> 8) as u8;
+        self.chunk.code[jump_location + 1] = (offset & 0xFF) as u8;
     }
 }

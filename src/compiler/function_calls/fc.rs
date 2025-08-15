@@ -2,11 +2,7 @@ use std::error::Error;
 
 use miette::NamedSource;
 
-use crate::{
-    Opcode, PrimitiveValue,
-    ast::{Expression, FunctionCallExpression, Identifier},
-    compiler::compile::{Compiler, CompilerError},
-};
+use crate::{Opcode, PrimitiveValue, ast::{Expression, FunctionCallExpression, Identifier}, compiler::compile::{Compiler, CompilerError, BuiltinFunction},};
 
 impl<'a> Compiler<'a> {
     pub fn function_call_expression_branch(
@@ -17,53 +13,38 @@ impl<'a> Compiler<'a> {
 
         // --- Built-in Function Handling (No Change) ---
         if let Expression::Identifier(Identifier { ref name, .. }) = *fce.callee {
-            match name.as_str() {
-                "log" => {
-                    for arg in &fce.arguments {
-                        self.compile_expression(arg.clone())?;
+            if let Some(builtin) = self.builtins.get(name.as_str()) {
+                match builtin {
+                    BuiltinFunction::Log => {
+                        for arg in &fce.arguments {
+                            self.compile_expression(arg.clone())?;
+                        }
+
+                        self.chunk.write_byte(Opcode::Log as u8, span);
+                        self.chunk.write_byte(fce.arguments.len() as u8, span);
+
+                        let null_idx = self.chunk.add_constant(PrimitiveValue::Null);
+                        self.emit_constant(null_idx, span);
+
+                        return Ok(());
                     }
+                    BuiltinFunction::TypeOf => {
+                        if fce.arguments.len() != 1 {
+                            return Err(CompilerError::InvalidArgumentCount {
+                                name: "type_of".into(),
+                                expected: 1,
+                                got: fce.arguments.len(),
+                                span,
+                                src: self.named_source.clone(),
+                            });
+                        }
 
-                    self.chunk.write_byte(Opcode::Log as u8, span);
-                    self.chunk.write_byte(fce.arguments.len() as u8, span);
-
-                    let null_idx = self.chunk.add_constant(PrimitiveValue::Null);
-                    self.emit_constant(null_idx, span);
-
-                    return Ok(());
-                }
-                "type_of" => {
-                    if fce.arguments.len() != 1 {
-                        return Err(CompilerError::InvalidArgumentCount {
-                            name: "type_of".into(),
-                            expected: 1,
-                            got: fce.arguments.len(),
-                            span,
-                            src: NamedSource::new(self.file_name, self.source.to_string()),
-                        });
-                    }
-
-                    // Explicitly resolve the identifier before compiling the expression.
-                    // This is a workaround to see if it forces the symbol to be resolved correctly.
-                    if let Expression::Identifier(id) = fce.arguments[0].clone() {
-                        let (location, _) = self.resolve_symbol(&id.name).ok_or_else(|| {
-                            CompilerError::UndefinedVariable {
-                                name: id.name.clone(),
-                                span: id.span,
-                                src: NamedSource::new(self.file_name, self.source.to_string()),
-                            }
-                        })?;
-                        // If resolved, then compile the expression.
-                        self.emit_get_op_for_location(location, &id.name, id.span);
-                    } else {
-                        // If it's not an identifier, just compile the expression normally.
                         self.compile_expression(fce.arguments[0].clone())?;
-                    }
 
-                    self.chunk.write_byte(Opcode::TypeOf as u8, span);
-                    return Ok(());
+                        self.chunk.write_byte(Opcode::TypeOf as u8, span);
+                        return Ok(());
+                    }
                 }
-                // This now correctly falls through to the generic logic
-                &_ => {}
             }
         }
 
@@ -80,7 +61,7 @@ impl<'a> Compiler<'a> {
                     name: ident.name.clone(),
                     // Use the span of the identifier itself for a more precise error location
                     span: ident.span,
-                    src: NamedSource::new(self.file_name, self.source.to_string()),
+                    src: self.named_source.clone(),
                 });
             }
             // If the pattern doesn't match, propagate the original error.

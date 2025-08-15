@@ -15,7 +15,7 @@ impl<'a> Compiler<'a> {
             CompilerError::UndefinedVariable {
                 name: assign.name.name.clone(),
                 span: assign.name.span,
-                src: NamedSource::new(self.file_name, self.source.to_string()),
+                src: self.named_source.clone(),
             }
         })?;
 
@@ -23,7 +23,7 @@ impl<'a> Compiler<'a> {
             return Err(CompilerError::ImmutableVariable {
                 name: assign.name.name,
                 span: assign.name.span,
-                src: NamedSource::new(self.file_name, self.source.to_string()),
+                src: self.named_source.clone(),
             });
         }
 
