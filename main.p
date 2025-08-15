@@ -1,3 +1,3 @@
 fn main():
-	let x = 0;	
+	let x = 0;
 	log("{}", x);
