@@ -1,6 +1,4 @@
-fn add(x, y):
-    let sum = x + y;
-    -> sum;
+fn main():
+	log("hello world");
 
-let sum = add(10, 20);
-log("{}", sum);
+main();

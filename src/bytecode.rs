@@ -54,6 +54,7 @@ pub enum PrimitiveValue {
     #[display("<fn {name}>", name = "_0.name")]
     Function(Box<Function>),
 }
+
 impl PrimitiveValue {
     pub fn type_name(&self) -> &'static str {
         match self {
