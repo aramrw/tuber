@@ -79,7 +79,7 @@ pub enum CompilerError {
 }
 
 /// Represents a variable in a local scope.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Local {
     /// The name of the variable.
     name: String,
@@ -96,12 +96,13 @@ pub enum SymbolLocation {
     Local(usize), // The stack slot for the local variable.
 }
 
+#[derive(Debug)]
 pub enum BuiltinFunction {
     Log,
     TypeOf,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Global {
     pub mutable: bool,
 }
@@ -124,6 +125,8 @@ impl<'a> Compiler<'a> {
         let mut builtins = HashMap::new();
         builtins.insert("log".to_string(), BuiltinFunction::Log);
         builtins.insert("type_of".to_string(), BuiltinFunction::TypeOf);
+
+        // e// println! ("Compiler::new called. Initializing builtins: {builtins:?}");
 
         Self {
             chunk: Chunk::new(),
@@ -176,32 +179,67 @@ impl<'a> Compiler<'a> {
 
         self.locals.push(Local {
             name,
-            depth: None, // Mark as uninitialized for now
+            depth: Some(self.scope_depth), // Locals are initialized immediately
             mutable,
         });
         Ok(())
     }
 
-    
-
     fn compile_function_statement(
         &mut self,
         func: FunctionDeclarationStatement,
     ) -> miette::Result<(), CompilerError> {
+        // --- FIX: START ---
+        // Register the function name in the current (global) scope immediately.
+        // This allows later code in the same compilation pass to resolve this function.
+        let name = func.name.name.clone();
+        if self.globals.contains_key(&name) {
+            return Err(CompilerError::VariableAlreadyDeclared {
+                name: name,
+                span: func.name.span,
+                src: self.named_source.clone(),
+            });
+        }
+        // Functions are treated as immutable globals.
+        self.globals.insert(name, Global { mutable: false });
+        // --- FIX: END ---
+
+        // Initialize a new compiler for this function's scope.
+        // This part remains the same.
         let mut func_compiler = Compiler::new(self.source, self.file_name);
         func_compiler.globals = self.globals.clone();
+
+        // e// println! ("--- Compiling function: {} ---", func.name.name);
+
+        // Create a new scope for the function body
         func_compiler.begin_scope();
 
+        // Add parameters as the first locals in the new scope
         for p in &func.parameters {
-            func_compiler.add_local(p.name.clone(), p.span, false)?;
+            func_compiler.locals.push(Local {
+                name: p.name.clone(),
+                depth: Some(func_compiler.scope_depth),
+                mutable: false, // Function parameters are immutable
+            });
         }
+        // e// println! (
+        //     "func_compiler locals after parameters: {:?}",
+        //     func_compiler.locals
+        // );
 
-        for stmt in func.body {
+        // Compile the function body statements ONCE
+        for stmt in &func.body {
             func_compiler.last_span = stmt.span();
-            func_compiler.compile_statement(stmt)?;
+            func_compiler.compile_statement(stmt.clone())?;
         }
 
-        // Implicit return null
+        // e// println! (
+        //     "func_compiler locals after body compilation: {:?}",
+        //     func_compiler.locals
+        // );
+        // e// println! ("--- End compiling function: {} ---", func.name.name);
+
+        // Add an implicit 'return null' if the function doesn't end with a return statement
         let func_span = func.span;
         let null_const_idx = func_compiler.chunk.add_constant(PrimitiveValue::Null);
         func_compiler
@@ -214,17 +252,20 @@ impl<'a> Compiler<'a> {
             .chunk
             .write_byte(Opcode::Return as u8, func_span);
 
+        // Create the final function object
         let compiled_fn = crate::bytecode::Function {
             name: func.name.name.clone(),
             arity: func.parameters.len(),
             chunk: func_compiler.chunk,
         };
 
+        // Add the function object to the main chunk's constants and define it as a global variable
         let const_idx = self
             .chunk
             .add_constant(PrimitiveValue::Function(Box::new(compiled_fn)));
         self.emit_constant(const_idx, func.name.span);
         self.define_variable(&func.name, false);
+
         Ok(())
     }
 
@@ -247,6 +288,12 @@ impl<'a> Compiler<'a> {
 
     /// Finds a symbol by searching scopes from the inside out.
     pub fn resolve_symbol(&self, name: &str) -> Option<(SymbolLocation, bool)> {
+        // e// println! (
+        //     "Resolving symbol: {name}. Current globals: {globals:?}. Current locals: {locals:?}",
+        //     name = name,
+        //     globals = self.globals,
+        //     locals = self.locals
+        // );
         // Returns (Location, is_mutable)
         // Search locals first (backwards to find the innermost declaration).
         if let Some((slot, local)) = self
@@ -256,11 +303,11 @@ impl<'a> Compiler<'a> {
             .rev()
             .find(|(_, l)| l.name == name)
         {
-            // If the variable is found but has no depth, it's being used in its own initializer.
-            // We treat it as not found, which will trigger an UndefinedVariable error.
-            if local.depth.is_none() {
-                return None;
-            }
+            // e// println! (
+            //     "Found local symbol: {name} at slot {slot}",
+            //     name = name,
+            //     slot = slot
+            // );
             return Some((SymbolLocation::Local(slot), local.mutable));
         }
 
@@ -291,7 +338,13 @@ impl<'a> Compiler<'a> {
                 if self.scope_depth > 0 {
                     self.add_local(ls.name.name.clone(), ls.name.span, ls.mutable)?;
                 } else if !self.globals.contains_key(&ls.name.name) {
-                    self.globals.insert(ls.name.name.clone(), Global { mutable: ls.mutable });
+                    // It immediately updates its own state
+                    self.globals.insert(
+                        ls.name.name.clone(),
+                        Global {
+                            mutable: ls.mutable,
+                        },
+                    );
                 } else {
                     return Err(CompilerError::VariableAlreadyDeclared {
                         name: ls.name.name.clone(),
@@ -405,7 +458,15 @@ impl<'a> Compiler<'a> {
             Statement::Return(ret) => {
                 let span = ret.span;
                 if let Some(v) = ret.value {
+                    // e// println! (
+                    //     "Before compiling return expression. Current locals: {locals:?}",
+                    //     locals = self.locals
+                    // );
                     self.compile_expression(v)?;
+                    // e// println! (
+                    //     "After compiling return expression. Current locals: {locals:?}",
+                    //     locals = self.locals
+                    // );
                 } else {
                     let null_idx = self.chunk.add_constant(PrimitiveValue::Null);
                     self.emit_constant(null_idx, span);
@@ -416,18 +477,11 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
-    fn mark_local_initialized(&mut self, name: &str) {
-        if let Some(local) = self.locals.iter_mut().rev().find(|l| l.name == name) {
-            local.depth = Some(self.scope_depth);
-        }
-    }
-
     fn define_variable(&mut self, name: &Identifier, _mutable: bool) {
         // If we're in a local scope, the variable was already added
-        // to the locals vector (as uninitialized). Now we just mark
-        // it as initialized. The value is already on the stack.
+        // to the locals vector. The value is already on the stack.
+        // No need to mark as initialized, as it's done in add_local.
         if self.scope_depth > 0 {
-            self.mark_local_initialized(name.name.as_str());
             return;
         }
 
@@ -435,14 +489,7 @@ impl<'a> Compiler<'a> {
         let idx = self
             .chunk
             .add_constant(PrimitiveValue::String(name.name.clone()));
-        if idx > 255 {
-            self.chunk
-                .write_byte(Opcode::DefineGlobal16 as u8, name.span);
-            self.chunk.write_u16(idx as u16, name.span);
-        } else {
-            self.chunk.write_byte(Opcode::DefineGlobal as u8, name.span);
-            self.chunk.write_byte(idx as u8, name.span);
-        }
+        self.emit_byte_or_u16_opcode(Opcode::DefineGlobal, Opcode::DefineGlobal16, idx, name.span);
     }
 
     pub fn emit_get_op_for_location(
@@ -459,7 +506,12 @@ impl<'a> Compiler<'a> {
                 let name_idx = self
                     .chunk
                     .add_constant(PrimitiveValue::String(name.to_string()));
-                self.emit_byte_or_u16_opcode(Opcode::GetGlobal, Opcode::GetGlobal16, name_idx, span);
+                self.emit_byte_or_u16_opcode(
+                    Opcode::GetGlobal,
+                    Opcode::GetGlobal16,
+                    name_idx,
+                    span,
+                );
             }
         }
     }
@@ -476,7 +528,12 @@ impl<'a> Compiler<'a> {
             }
             SymbolLocation::Global => {
                 let name_idx = self.chunk.add_constant(PrimitiveValue::String(name));
-                self.emit_byte_or_u16_opcode(Opcode::SetGlobal, Opcode::SetGlobal16, name_idx, span);
+                self.emit_byte_or_u16_opcode(
+                    Opcode::SetGlobal,
+                    Opcode::SetGlobal16,
+                    name_idx,
+                    span,
+                );
             }
         }
     }
@@ -534,8 +591,20 @@ impl<'a> Compiler<'a> {
             }
             Expression::Binary(b) => {
                 let op_span = b.span;
+                // e// println! (
+                //     "Compiling binary expression. Before left. Locals: {locals:?}",
+                //     locals = self.locals
+                // );
                 self.compile_expression(*b.left)?;
+                // e// println! (
+                //     "Compiling binary expression. Before right. Locals: {locals:?}",
+                //     locals = self.locals
+                // );
                 self.compile_expression(*b.right)?;
+                // e// println! (
+                //     "Compiling binary expression. After right. Locals: {locals:?}",
+                //     locals = self.locals
+                // );
                 match b.operator {
                     BinaryOperator::Plus => self.chunk.write_byte(Opcode::Add as u8, op_span),
                     BinaryOperator::EqEq => self.chunk.write_byte(Opcode::Equal as u8, op_span),

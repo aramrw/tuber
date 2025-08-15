@@ -144,7 +144,9 @@ impl VM {
                         let new_frame = CallFrame {
                             function,
                             ip: 0,
-                            stack_start: callee_pos,
+                            // The frame starts *after* the function object,
+                            // where the first argument is.
+                            stack_start: callee_pos + 1,
                         };
                         self.frames.push(new_frame);
                     } else {
@@ -226,7 +228,9 @@ impl VM {
                     if self.frames.is_empty() {
                         return Ok(());
                     }
-                    self.stack.truncate(frame.stack_start);
+                    // truncate the stack to the position of the function object,
+                    // removing it and its args.
+                    self.stack.truncate(frame.stack_start - 1);
                     self.stack.push(return_value);
                 }
                 Opcode::Constant => {
@@ -529,14 +533,15 @@ impl VM {
                     };
                     let format_args = &self.stack[arg_start_index + 1..];
                     for arg in format_args {
-                        if let Some(pos) = format_string.find("{}") {
-                            let arg_str = format!("{arg}");
-                            format_string.replace_range(pos..pos + 2, &arg_str);
-                        } else {
-                            break;
+                        match format_string.find("{}") {
+                            Some(pos) => {
+                                let arg_str = format!("{arg}");
+                                format_string.replace_range(pos..pos + 2, &arg_str);
+                            }
+                            None => break,
                         }
                     }
-                    println!("{format_string}");
+                    println! ("{format_string}");
                     for _ in 0..arg_count {
                         self.stack.pop();
                     }

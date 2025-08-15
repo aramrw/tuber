@@ -41,6 +41,7 @@ fn main() -> miette::Result<()> {
     let tokens = lex(&input, &file_name_str)?;
     let mut parser = PaperParser::new(&tokens);
     let program = parser.parse_program()?;
+    //// e// println! ("Main: Program before compilation: {program:?}", program = program);
 
     let compiler = Compiler::new(&input, &file_name_str);
     let function = compiler.compile(program)?;

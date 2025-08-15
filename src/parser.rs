@@ -275,7 +275,9 @@ impl<'a> PaperParser<'a> {
         pub fn parse_program(&mut self) -> miette::Result<Program, ParserError> {
         let mut statements = Vec::new();
         while !self.is_at_end() {
+            // e// println! ("Parser: parse_program loop. Peeking: {peek_token:?}", peek_token = self.peek());
             statements.push(self.parse_statement()?);
+            // e// println! ("Parser: parse_program loop. After statement. Current token: {current_token:?}", current_token = self.tokens.get(self.current));
         }
         Ok(Program { statements })
     }
@@ -290,7 +292,7 @@ impl<'a> PaperParser<'a> {
     }
 
     fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {
-        // println!("!!! Parsing statement, next token is {:?}", self.peek());
+        // // println! ("!!! Parsing statement, next token is {:?}", self.peek());
         match self.peek() {
             Some((PaperToken::Indent, _)) => {
                 let (_, token_span) = self.expect(PaperToken::Indent)?;
@@ -393,7 +395,9 @@ impl<'a> PaperParser<'a> {
             self.expect(PaperToken::Indent)?;
             let mut statements = Vec::new();
             while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
+                // e// println! ("Parser: Inside function body loop. Peeking: {peek_token:?}", peek_token = self.peek());
                 statements.push(self.parse_statement()?);
+                // e// println! ("Parser: After parsing statement. Current token: {current_token:?}", current_token = self.tokens.get(self.current));
             }
             let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
             statements
