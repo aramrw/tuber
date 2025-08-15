@@ -1,5 +1,5 @@
 use crate::{
-    Opcode, Value,
+    Opcode,
     ast::{Expression, FunctionCallExpression, Identifier},
     compiler::compile::{BuiltinFunction, Compiler, CompilerError},
 };

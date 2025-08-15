@@ -34,7 +34,7 @@ fn unescape_string(s: &str) -> String {
 }
 
 #[derive(Logos, Debug, PartialEq, Clone)]
-#[logos(skip(r"(//[^\n]*)"))]
+#[logos(skip(r"//[^\n]*|[ \t]+"))]
 pub enum PaperToken {
     #[token("\n")]
     Newline,
@@ -243,7 +243,7 @@ impl<'a> PaperParser<'a> {
             while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
                 statements.push(self.parse_statement()?);
             }
-            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
+            let (_, _dedent_span) = self.expect(PaperToken::Dedent)?;
             statements
         } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
             // If there's a newline but no indent, it's an indentation error
@@ -399,7 +399,7 @@ impl<'a> PaperParser<'a> {
                 statements.push(self.parse_statement()?);
                 // e// println! ("Parser: After parsing statement. Current token: {current_token:?}", current_token = self.tokens.get(self.current));
             }
-            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
+            let (_, _dedent_span) = self.expect(PaperToken::Dedent)?;
             statements
         } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
             // If there's a newline but no indent, it's an indentation error
@@ -452,7 +452,7 @@ impl<'a> PaperParser<'a> {
             while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
                 statements.push(self.parse_statement()?);
             }
-            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
+            let (_, _dedent_span) = self.expect(PaperToken::Dedent)?;
             statements
         } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
             // If there's a newline but no indent, it's an indentation error
@@ -629,7 +629,7 @@ impl<'a> PaperParser<'a> {
             while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
                 statements.push(self.parse_statement()?);
             }
-            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
+            let (_, _dedent_span) = self.expect(PaperToken::Dedent)?;
             statements
         } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
             // If there's a newline but no indent, it's an indentation error
@@ -657,7 +657,7 @@ impl<'a> PaperParser<'a> {
                 while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
                     statements.push(self.parse_statement()?);
                 }
-                let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
+                let (_, _dedent_span) = self.expect(PaperToken::Dedent)?;
                 statements
             } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
                 // If there's a newline but no indent, it's an indentation error

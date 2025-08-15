@@ -1,6 +1,7 @@
+use crate::CLI;
 use crate::bytecode::{Chunk, Opcode, Value};
 use crate::heap::Heap;
-use crate::{ast::*, heap};
+use crate::{DebugLvl, ast::*, heap};
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use std::collections::HashMap;
 use thiserror::Error;
@@ -250,7 +251,7 @@ impl<'a> Compiler<'a> {
         // but it MUST share the heap and other critical context with its parent.
         let mut func_compiler = Compiler {
             chunk: Chunk::new(), // A fresh chunk for the function's bytecode
-            // TEMPORARY: Clone the heap. 
+            // TEMPORARY: Clone the heap.
             // A better long-term solution is a mutable reference.
             heap: self.heap.clone(),
             break_points: vec![],          // Function has its own loop context
@@ -330,13 +331,13 @@ impl<'a> Compiler<'a> {
 
     /// Finds a symbol by searching scopes from the inside out.
     pub fn resolve_symbol(&self, name: &str) -> Option<(SymbolLocation, bool)> {
-        // e// println! (
-        //     "Resolving symbol: {name}. Current globals: {globals:?}. Current locals: {locals:?}",
-        //     name = name,
-        //     globals = self.globals,
-        //     locals = self.locals
-        // );
-        // Returns (Location, is_mutable)
+        if matches!(CLI.debug_lvl, Some(DebugLvl::Verbose)) {
+            println!(
+                "[Compiler] Resolving symbol: '{}'\n  - Searching Locals: {:?}",
+                name, self.locals
+            );
+        }
+
         // Search locals first (backwards to find the innermost declaration).
         if let Some((slot, local)) = self
             .locals
@@ -362,6 +363,13 @@ impl<'a> Compiler<'a> {
     }
 
     fn compile_statement(&mut self, statement: Statement) -> miette::Result<(), CompilerError> {
+        if matches!(CLI.debug_lvl, Some(DebugLvl::Verbose)) {
+            println!(
+                "\n[Compiler] Compiling statement: {:?}\n  - Scope Depth: {}\n  - Locals Before: {:?}",
+                statement, self.scope_depth, self.locals
+            );
+        }
+
         self.last_span = statement.span();
         match statement {
             Statement::Function(func) => {

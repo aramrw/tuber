@@ -33,8 +33,10 @@
 --- FILE CONTENTS ---
 --- FILE: ./main.p ---
 fn main():
+	log("hello");
 	let mut x = 0;
 	x += 1;
+	log("{}", x);
 ---
 
 
@@ -636,7 +638,7 @@ impl<'a> PaperParser<'a> {
             while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
                 statements.push(self.parse_statement()?);
             }
-            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
+            let (_, _dedent_span) = self.expect(PaperToken::Dedent)?;
             statements
         } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
             // If there's a newline but no indent, it's an indentation error
@@ -792,7 +794,7 @@ impl<'a> PaperParser<'a> {
                 statements.push(self.parse_statement()?);
                 // e// println! ("Parser: After parsing statement. Current token: {current_token:?}", current_token = self.tokens.get(self.current));
             }
-            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
+            let (_, _dedent_span) = self.expect(PaperToken::Dedent)?;
             statements
         } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
             // If there's a newline but no indent, it's an indentation error
@@ -845,7 +847,7 @@ impl<'a> PaperParser<'a> {
             while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
                 statements.push(self.parse_statement()?);
             }
-            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
+            let (_, _dedent_span) = self.expect(PaperToken::Dedent)?;
             statements
         } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
             // If there's a newline but no indent, it's an indentation error
@@ -1022,7 +1024,7 @@ impl<'a> PaperParser<'a> {
             while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
                 statements.push(self.parse_statement()?);
             }
-            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
+            let (_, _dedent_span) = self.expect(PaperToken::Dedent)?;
             statements
         } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
             // If there's a newline but no indent, it's an indentation error
@@ -1050,7 +1052,7 @@ impl<'a> PaperParser<'a> {
                 while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
                     statements.push(self.parse_statement()?);
                 }
-                let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
+                let (_, _dedent_span) = self.expect(PaperToken::Dedent)?;
                 statements
             } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
                 // If there's a newline but no indent, it's an indentation error
@@ -1344,7 +1346,7 @@ fn combine_spans(span1: SourceSpan, span2: SourceSpan) -> SourceSpan {
 
 --- FILE: ./src/compiler/function_calls/fc.rs ---
 use crate::{
-    Opcode, Value,
+    Opcode,
     ast::{Expression, FunctionCallExpression, Identifier},
     compiler::compile::{BuiltinFunction, Compiler, CompilerError},
 };
@@ -1436,9 +1438,10 @@ pub mod fc;
 
 
 --- FILE: ./src/compiler/compile.rs ---
+use crate::CLI;
 use crate::bytecode::{Chunk, Opcode, Value};
 use crate::heap::Heap;
-use crate::{ast::*, heap};
+use crate::{DebugLvl, ast::*, heap};
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use std::collections::HashMap;
 use thiserror::Error;
@@ -1688,7 +1691,7 @@ impl<'a> Compiler<'a> {
         // but it MUST share the heap and other critical context with its parent.
         let mut func_compiler = Compiler {
             chunk: Chunk::new(), // A fresh chunk for the function's bytecode
-            // TEMPORARY: Clone the heap. 
+            // TEMPORARY: Clone the heap.
             // A better long-term solution is a mutable reference.
             heap: self.heap.clone(),
             break_points: vec![],          // Function has its own loop context
@@ -1768,13 +1771,13 @@ impl<'a> Compiler<'a> {
 
     /// Finds a symbol by searching scopes from the inside out.
     pub fn resolve_symbol(&self, name: &str) -> Option<(SymbolLocation, bool)> {
-        // e// println! (
-        //     "Resolving symbol: {name}. Current globals: {globals:?}. Current locals: {locals:?}",
-        //     name = name,
-        //     globals = self.globals,
-        //     locals = self.locals
-        // );
-        // Returns (Location, is_mutable)
+        if matches!(CLI.debug_lvl, Some(DebugLvl::Verbose)) {
+            println!(
+                "[Compiler] Resolving symbol: '{}'\n  - Searching Locals: {:?}",
+                name, self.locals
+            );
+        }
+
         // Search locals first (backwards to find the innermost declaration).
         if let Some((slot, local)) = self
             .locals
@@ -1800,6 +1803,13 @@ impl<'a> Compiler<'a> {
     }
 
     fn compile_statement(&mut self, statement: Statement) -> miette::Result<(), CompilerError> {
+        if matches!(CLI.debug_lvl, Some(DebugLvl::Verbose)) {
+            println!(
+                "\n[Compiler] Compiling statement: {:?}\n  - Scope Depth: {}\n  - Locals Before: {:?}",
+                statement, self.scope_depth, self.locals
+            );
+        }
+
         self.last_span = statement.span();
         match statement {
             Statement::Function(func) => {
@@ -2235,19 +2245,21 @@ impl Heap {
 
 
 --- FILE: ./src/lib.rs ---
+use clap::{Parser, ValueEnum};
 use logos::{Logos, SpannedIter};
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use parking_lot::RwLock;
 use std::iter::Peekable;
+use std::path::PathBuf;
 use std::sync::LazyLock;
 use thiserror::Error;
 
 mod ast;
 mod bytecode;
-mod parser;
-mod vm;
 mod compiler;
 mod heap;
+mod parser;
+mod vm;
 
 pub use crate::bytecode::{Chunk, Opcode, Value};
 pub use crate::compiler::compile::Compiler;
@@ -2256,6 +2268,26 @@ pub use crate::vm::VM;
 
 pub use crate::ast::Program;
 pub use crate::parser::{PaperParser, ParserError};
+
+#[derive(Parser, Debug)]
+#[command(author, version, about, long_about = None)]
+pub struct PaperCompilerArgs {
+    /// Path to the .ppr file to lex
+    #[arg(short, long, default_value = "main.p")]
+    pub file: PathBuf,
+    #[arg(value_enum)]
+    pub debug_lvl: Option<DebugLvl>,
+}
+
+#[derive(ValueEnum, Debug, Clone, Copy)]
+pub enum DebugLvl {
+    Verbose,
+}
+
+pub static CLI: LazyLock<PaperCompilerArgs> = LazyLock::new(|| {
+    let args = PaperCompilerArgs::parse();
+    args
+});
 
 // Placed SourceContext and the static here to be accessible across the crate
 pub struct SourceContext {
@@ -2297,76 +2329,69 @@ pub enum IndentationError {
 /// Processes the raw token stream to handle newlines and indentation.
 /// This function is responsible for inserting `Indent` and `Dedent` tokens.
 fn process_indentation(
-    lexer: Peekable<SpannedIter<PaperToken>>,
+    mut lexer: Peekable<SpannedIter<PaperToken>>,
     source: &str,
     file_name: &str,
 ) -> miette::Result<Vec<(PaperToken, SourceSpan)>, IndentationError> {
     let mut processed_tokens = Vec::new();
-    let mut indent_stack: Vec<usize> = vec![0]; // Stack to keep track of indent levels
-    let mut tokens = lexer.peekable();
+    let mut indent_stack: Vec<usize> = vec![0];
 
-    while let Some((token_result, span)) = tokens.next() {
-        if let Ok(PaperToken::Newline) = token_result {
-            // Consume all consecutive newlines to handle blank lines.
-            // The original `span` is kept to mark the position where indentation is decided.
-            while let Some((Ok(PaperToken::Newline), _)) = tokens.peek() {
-                tokens.next();
+    // Track the indentation of the last line that had tokens.
+    let mut line_has_tokens = false;
+
+    while let Some((token_result, span)) = lexer.next() {
+        let token = match token_result {
+            Ok(t) => t,
+            Err(_) => {
+                // Propagate Logos errors as our own InvalidToken error
+                let src = NamedSource::new(file_name, source.to_string());
+                return Err(IndentationError::InconsistentIndentation {
+                    src: src,
+                    span: span.into(),
+                });
             }
+        };
 
-            // If we've reached the end of the file, we're done with this loop iteration.
-            if tokens.peek().is_none() {
-                break;
-            }
-
-            // --- THE ROBUST FIX ---
-            // We get the character offset of the *next* token to appear in the stream.
-            let next_token_span = &tokens.peek().unwrap().1;
-            let offset = next_token_span.start;
-
-            // Using the source string and the token's offset, we find the beginning of its line.
-            // This is foolproof and does not rely on a separate, out-of-sync line counter.
-            let line_start_offset = source[..offset].rfind('\n').map_or(0, |i| i + 1);
-
-            // The indentation is the number of whitespace characters from the line start
-            // to the beginning of the next token.
-            let current_indent = source[line_start_offset..offset]
-                .chars()
-                .take_while(|&c| c.is_whitespace())
-                .count();
-
-            let last_indent = *indent_stack.last().unwrap();
-            
-            // We use the original newline's span for any new Indent/Dedent token,
-            // as this is the logical point where the block structure changes.
-            let new_span = (span.start, 1).into();
-
-            if current_indent > last_indent {
-                indent_stack.push(current_indent);
-                processed_tokens.push((PaperToken::Indent, new_span));
-            } else if current_indent < last_indent {
-                while current_indent < *indent_stack.last().unwrap() {
-                    indent_stack.pop();
-                    processed_tokens.push((PaperToken::Dedent, new_span));
+        if token == PaperToken::Newline {
+            // If a line had tokens, the next line's indentation matters.
+            if line_has_tokens {
+                // Peek ahead to the next non-newline token to determine indentation.
+                let mut next_indent = 0;
+                if let Some((_, next_span)) = lexer.peek() {
+                    let offset = next_span.start;
+                    let line_start_offset = source[..offset].rfind('\n').map_or(0, |i| i + 1);
+                    next_indent = offset - line_start_offset;
                 }
-                if current_indent != *indent_stack.last().unwrap() {
-                    // This error now points precisely to the mis-indented whitespace
-                    let error_span = (line_start_offset, current_indent).into();
-                    return Err(IndentationError::InconsistentIndentation {
-                        src: NamedSource::new(file_name, source.to_string()),
-                        span: error_span,
-                    });
+
+                let last_indent = *indent_stack.last().unwrap();
+                let new_span = (span.start, 1).into();
+
+                if next_indent > last_indent {
+                    indent_stack.push(next_indent);
+                    processed_tokens.push((PaperToken::Indent, new_span));
+                } else {
+                    while next_indent < *indent_stack.last().unwrap() {
+                        indent_stack.pop();
+                        processed_tokens.push((PaperToken::Dedent, new_span));
+                    }
+                    if next_indent != *indent_stack.last().unwrap() {
+                        let error_span = (span.start, next_indent).into();
+                        return Err(IndentationError::InconsistentIndentation {
+                            src: NamedSource::new(file_name, source.to_string()),
+                            span: error_span,
+                        });
+                    }
                 }
             }
-            // If indent is the same, do nothing.
-        } else if let Ok(token) = token_result {
-            processed_tokens.push((token.clone(), span.into()));
+            line_has_tokens = false;
         } else {
-            // Handle lexer errors (e.g., invalid tokens)
-            // You can propagate the original LexerError here if needed
+            // Any other token means the current line is not empty.
+            line_has_tokens = true;
+            processed_tokens.push((token.clone(), span.into()));
         }
     }
 
-    // At the end of the file, dedent all remaining blocks
+    // At the end of the file, dedent all remaining blocks.
     let final_span = if let Some((_, s)) = processed_tokens.last() {
         *s
     } else {
@@ -2379,6 +2404,92 @@ fn process_indentation(
 
     Ok(processed_tokens)
 }
+
+// /// Processes the raw token stream to handle newlines and indentation.
+// /// This function is responsible for inserting `Indent` and `Dedent` tokens.
+// fn process_indentation(
+//     lexer: Peekable<SpannedIter<PaperToken>>,
+//     source: &str,
+//     file_name: &str,
+// ) -> miette::Result<Vec<(PaperToken, SourceSpan)>, IndentationError> {
+//     let mut processed_tokens = Vec::new();
+//     let mut indent_stack: Vec<usize> = vec![0]; // Stack to keep track of indent levels
+//     let mut tokens = lexer.peekable();
+//
+//     while let Some((token_result, span)) = tokens.next() {
+//         if let Ok(PaperToken::Newline) = token_result {
+//             // Consume all consecutive newlines to handle blank lines.
+//             // The original `span` is kept to mark the position where indentation is decided.
+//             while let Some((Ok(PaperToken::Newline), _)) = tokens.peek() {
+//                 tokens.next();
+//             }
+//
+//             // If we've reached the end of the file, we're done with this loop iteration.
+//             if tokens.peek().is_none() {
+//                 break;
+//             }
+//
+//             // --- THE ROBUST FIX ---
+//             // We get the character offset of the *next* token to appear in the stream.
+//             let next_token_span = &tokens.peek().unwrap().1;
+//             let offset = next_token_span.start;
+//
+//             // Using the source string and the token's offset, we find the beginning of its line.
+//             // This is foolproof and does not rely on a separate, out-of-sync line counter.
+//             let line_start_offset = source[..offset].rfind('\n').map_or(0, |i| i + 1);
+//
+//             // The indentation is the number of whitespace characters from the line start
+//             // to the beginning of the next token.
+//             let current_indent = source[line_start_offset..offset]
+//                 .chars()
+//                 .take_while(|&c| c.is_whitespace())
+//                 .count();
+//
+//             let last_indent = *indent_stack.last().unwrap();
+//
+//             // We use the original newline's span for any new Indent/Dedent token,
+//             // as this is the logical point where the block structure changes.
+//             let new_span = (span.start, 1).into();
+//
+//             if current_indent > last_indent {
+//                 indent_stack.push(current_indent);
+//                 processed_tokens.push((PaperToken::Indent, new_span));
+//             } else if current_indent < last_indent {
+//                 while current_indent < *indent_stack.last().unwrap() {
+//                     indent_stack.pop();
+//                     processed_tokens.push((PaperToken::Dedent, new_span));
+//                 }
+//                 if current_indent != *indent_stack.last().unwrap() {
+//                     // This error now points precisely to the mis-indented whitespace
+//                     let error_span = (line_start_offset, current_indent).into();
+//                     return Err(IndentationError::InconsistentIndentation {
+//                         src: NamedSource::new(file_name, source.to_string()),
+//                         span: error_span,
+//                     });
+//                 }
+//             }
+//             // If indent is the same, do nothing.
+//         } else if let Ok(token) = token_result {
+//             processed_tokens.push((token.clone(), span.into()));
+//         } else {
+//             // Handle lexer errors (e.g., invalid tokens)
+//             // You can propagate the original LexerError here if needed
+//         }
+//     }
+//
+//     // At the end of the file, dedent all remaining blocks
+//     let final_span = if let Some((_, s)) = processed_tokens.last() {
+//         *s
+//     } else {
+//         (0, 0).into()
+//     };
+//     while indent_stack.len() > 1 {
+//         indent_stack.pop();
+//         processed_tokens.push((PaperToken::Dedent, final_span));
+//     }
+//
+//     Ok(processed_tokens)
+// }
 
 pub fn lex(input: &str, file_name: &str) -> miette::Result<Vec<(PaperToken, SourceSpan)>> {
     let lexer = PaperToken::lexer(input).spanned().peekable();
@@ -3218,19 +3329,9 @@ impl VM {
 
 
 --- FILE: ./src/main.rs ---
-use clap::Parser;
 use miette::GraphicalTheme;
-use paperc::{lex, Compiler, PaperParser, SourceContext, VM, SOURCE_CONTEXT}; // Updated imports
+use paperc::{lex, Compiler, DebugLvl, PaperParser, SourceContext, CLI, SOURCE_CONTEXT, VM}; // Updated imports
 use std::fs;
-use std::path::PathBuf;
-
-#[derive(Parser, Debug)]
-#[command(author, version, about, long_about = None)]
-struct PaperCompilerArgs {
-    /// Path to the .ppr file to lex
-    #[arg(short, long, default_value = "main.p")]
-    file: PathBuf,
-}
 
 fn main() -> miette::Result<()> {
     miette::set_hook(Box::new(|_| {
@@ -3240,13 +3341,12 @@ fn main() -> miette::Result<()> {
                 .build(),
         )
     }))?;
-    let args = PaperCompilerArgs::parse();
-    let file_name = args.file.to_string_lossy();
+    let file_name = CLI.file.to_string_lossy();
 
-    let input = fs::read_to_string(&args.file).map_err(|e| {
+    let input = fs::read_to_string(&CLI.file).map_err(|e| {
         miette::miette!(
             "Failed to read file {}: {}",
-            args.file.display(),
+            CLI.file.display(),
             e.to_string()
         )
     })?;
@@ -3259,6 +3359,19 @@ fn main() -> miette::Result<()> {
 
     let file_name_str = file_name.to_string();
     let tokens = lex(&input, &file_name_str)?;
+
+    if let Some(lvl) = CLI.debug_lvl {
+        match lvl {
+            DebugLvl::Verbose => {
+                println!("--- TOKEN STREAM ---");
+                for (token, span) in &tokens {
+                    println!("[{:?}] --> {:?} ", span.offset(), token);
+                }
+                println!("--- END TOKEN STREAM ---\n");
+            }
+        }
+    }
+
     let mut parser = PaperParser::new(&tokens);
     let program = parser.parse_program()?;
     //// e// println! ("Main: Program before compilation: {program:?}", program = program);
@@ -3267,7 +3380,7 @@ fn main() -> miette::Result<()> {
     let (function, heap) = compiler.compile(program)?;
 
     let mut vm = VM::new(function.into(), heap);
-    vm.run()?; 
+    vm.run()?;
 
     Ok(())
 }

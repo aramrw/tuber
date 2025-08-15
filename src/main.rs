@@ -1,16 +1,6 @@
-use clap::Parser;
 use miette::GraphicalTheme;
-use paperc::{lex, Compiler, PaperParser, SourceContext, VM, SOURCE_CONTEXT}; // Updated imports
+use paperc::{lex, Compiler, DebugLvl, PaperParser, SourceContext, CLI, SOURCE_CONTEXT, VM}; // Updated imports
 use std::fs;
-use std::path::PathBuf;
-
-#[derive(Parser, Debug)]
-#[command(author, version, about, long_about = None)]
-struct PaperCompilerArgs {
-    /// Path to the .ppr file to lex
-    #[arg(short, long, default_value = "main.p")]
-    file: PathBuf,
-}
 
 fn main() -> miette::Result<()> {
     miette::set_hook(Box::new(|_| {
@@ -20,13 +10,12 @@ fn main() -> miette::Result<()> {
                 .build(),
         )
     }))?;
-    let args = PaperCompilerArgs::parse();
-    let file_name = args.file.to_string_lossy();
+    let file_name = CLI.file.to_string_lossy();
 
-    let input = fs::read_to_string(&args.file).map_err(|e| {
+    let input = fs::read_to_string(&CLI.file).map_err(|e| {
         miette::miette!(
             "Failed to read file {}: {}",
-            args.file.display(),
+            CLI.file.display(),
             e.to_string()
         )
     })?;
@@ -39,6 +28,19 @@ fn main() -> miette::Result<()> {
 
     let file_name_str = file_name.to_string();
     let tokens = lex(&input, &file_name_str)?;
+
+    if let Some(lvl) = CLI.debug_lvl {
+        match lvl {
+            DebugLvl::Verbose => {
+                println!("--- TOKEN STREAM ---");
+                for (token, span) in &tokens {
+                    println!("[{:?}] --> {:?} ", span.offset(), token);
+                }
+                println!("--- END TOKEN STREAM ---\n");
+            }
+        }
+    }
+
     let mut parser = PaperParser::new(&tokens);
     let program = parser.parse_program()?;
     //// e// println! ("Main: Program before compilation: {program:?}", program = program);
@@ -47,7 +49,7 @@ fn main() -> miette::Result<()> {
     let (function, heap) = compiler.compile(program)?;
 
     let mut vm = VM::new(function.into(), heap);
-    vm.run()?; 
+    vm.run()?;
 
     Ok(())
 }
