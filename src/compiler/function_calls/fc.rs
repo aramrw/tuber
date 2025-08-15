@@ -42,7 +42,23 @@ impl<'a> Compiler<'a> {
                         });
                     }
 
-                    self.compile_expression(fce.arguments[0].clone())?;
+                    // Explicitly resolve the identifier before compiling the expression.
+                    // This is a workaround to see if it forces the symbol to be resolved correctly.
+                    if let Expression::Identifier(id) = fce.arguments[0].clone() {
+                        let (location, _) = self.resolve_symbol(&id.name).ok_or_else(|| {
+                            CompilerError::UndefinedVariable {
+                                name: id.name.clone(),
+                                span: id.span,
+                                src: NamedSource::new(self.file_name, self.source.to_string()),
+                            }
+                        })?;
+                        // If resolved, then compile the expression.
+                        self.emit_get_op_for_location(location, &id.name, id.span);
+                    } else {
+                        // If it's not an identifier, just compile the expression normally.
+                        self.compile_expression(fce.arguments[0].clone())?;
+                    }
+
                     self.chunk.write_byte(Opcode::TypeOf as u8, span);
                     return Ok(());
                 }

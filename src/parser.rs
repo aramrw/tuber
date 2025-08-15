@@ -139,6 +139,17 @@ pub enum PaperToken {
 #[error("Parsing error")]
 #[diagnostic(code(paper::parser::error))]
 pub enum ParserError {
+    #[error("Indentation error: {message}")]
+    #[diagnostic(help("{help_message}"))]
+    IndentationError {
+        message: String,
+        help_message: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Problematic indentation here")]
+        span: SourceSpan,
+    },
+
     #[error("Unexpected token: {found:?}")]
     /* The parser encountered a token it didn't expect. */
     #[diagnostic(help("{expected_msg}"))]
@@ -232,10 +243,19 @@ impl<'a> PaperParser<'a> {
             while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
                 statements.push(self.parse_statement()?);
             }
-            self.expect(PaperToken::Dedent)?;
+            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
             statements
+        } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
+            // If there's a newline but no indent, it's an indentation error
+            let (_, span) = self.expect(PaperToken::Newline)?; // Consume the newline
+            return Err(ParserError::IndentationError {
+                message: "Expected an indented block after 'while' condition.".to_string(),
+                help_message: "Blocks of code (like while loops) must be indented.".to_string(),
+                src: create_named_source(),
+                span,
+            });
         } else {
-            // Single-line statement
+            // If it's not an indent and not a newline, it's a single-line statement
             vec![self.parse_statement()?]
         };
 
@@ -252,7 +272,7 @@ impl<'a> PaperParser<'a> {
         Self { tokens, current: 0 }
     }
 
-    pub fn parse_program(&mut self) -> miette::Result<Program, ParserError> {
+        pub fn parse_program(&mut self) -> miette::Result<Program, ParserError> {
         let mut statements = Vec::new();
         while !self.is_at_end() {
             statements.push(self.parse_statement()?);
@@ -272,6 +292,29 @@ impl<'a> PaperParser<'a> {
     fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {
         // println!("!!! Parsing statement, next token is {:?}", self.peek());
         match self.peek() {
+            Some((PaperToken::Indent, _)) => {
+                let (_, token_span) = self.expect(PaperToken::Indent)?;
+
+                let source_context_guard = SOURCE_CONTEXT.read();
+                let source_str = &source_context_guard.as_ref().unwrap().source; // Access the source string directly
+
+                // Calculate the line start offset
+                let line_start_offset = source_str[..token_span.offset()].rfind('\n').map_or(0, |i| i + 1);
+
+                // Calculate the length of leading whitespace
+                let line_content = &source_str[line_start_offset..]; // From line start to end of source
+                let leading_whitespace_len = line_content.chars().take_while(|c| c.is_whitespace()).count();
+
+                // Create the correct span
+                let correct_span = SourceSpan::from((line_start_offset, leading_whitespace_len));
+
+                return Err(ParserError::IndentationError {
+                    message: "Too much indentation.".to_string(),
+                    help_message: "This line is over-indented. Remove some indentation.".to_string(),
+                    src: create_named_source(), // Still need to pass NamedSource
+                    span: correct_span,
+                });
+            }
             Some((PaperToken::Fn, _)) => Ok(Statement::Function(self.parse_function_statement()?)),
             Some((PaperToken::Return, _)) => Ok(Statement::Return(self.parse_return_statement()?)),
             Some((PaperToken::Break, _)) => Ok(Statement::Break(self.parse_break_statement()?)),
@@ -352,10 +395,19 @@ impl<'a> PaperParser<'a> {
             while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
                 statements.push(self.parse_statement()?);
             }
-            self.expect(PaperToken::Dedent)?;
+            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
             statements
+        } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
+            // If there's a newline but no indent, it's an indentation error
+            let (_, span) = self.expect(PaperToken::Newline)?; // Consume the newline
+            return Err(ParserError::IndentationError {
+                message: "Expected an indented block after function declaration.".to_string(),
+                help_message: "Blocks of code (like function bodies) must be indented.".to_string(),
+                src: create_named_source(),
+                span,
+            });
         } else {
-            // Single-line statement
+            // If it's not an indent and not a newline, it's a single-line statement
             vec![self.parse_statement()?]
         };
 
@@ -396,10 +448,19 @@ impl<'a> PaperParser<'a> {
             while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
                 statements.push(self.parse_statement()?);
             }
-            self.expect(PaperToken::Dedent)?;
+            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
             statements
+        } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
+            // If there's a newline but no indent, it's an indentation error
+            let (_, span) = self.expect(PaperToken::Newline)?; // Consume the newline
+            return Err(ParserError::IndentationError {
+                message: "Expected an indented block after 'loop' declaration.".to_string(),
+                help_message: "Blocks of code (like loop bodies) must be indented.".to_string(),
+                src: create_named_source(),
+                span,
+            });
         } else {
-            // Single-line statement
+            // If it's not an indent and not a newline, it's a single-line statement
             vec![self.parse_statement()?]
         };
 
@@ -564,8 +625,17 @@ impl<'a> PaperParser<'a> {
             while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
                 statements.push(self.parse_statement()?);
             }
-            self.expect(PaperToken::Dedent)?;
+            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
             statements
+        } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
+            // If there's a newline but no indent, it's an indentation error
+            let (_, span) = self.expect(PaperToken::Newline)?; // Consume the newline
+            return Err(ParserError::IndentationError {
+                message: "Expected an indented block after 'if' condition.".to_string(),
+                help_message: "Blocks of code (like if statements) must be indented.".to_string(),
+                src: create_named_source(),
+                span,
+            });
         } else {
             // Single-line statement
             vec![self.parse_statement()?]
@@ -583,8 +653,17 @@ impl<'a> PaperParser<'a> {
                 while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
                     statements.push(self.parse_statement()?);
                 }
-                self.expect(PaperToken::Dedent)?;
+                let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
                 statements
+            } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
+                // If there's a newline but no indent, it's an indentation error
+                let (_, span) = self.expect(PaperToken::Newline)?; // Consume the newline
+                return Err(ParserError::IndentationError {
+                    message: "Expected an indented block after 'else' keyword.".to_string(),
+                    help_message: "Blocks of code (like else statements) must be indented.".to_string(),
+                    src: create_named_source(),
+                    span,
+                });
             } else {
                 // Single-line else
                 vec![self.parse_statement()?]

@@ -125,9 +125,23 @@ impl<'a> Compiler<'a> {
         mut self,
         program: Program,
     ) -> miette::Result<crate::bytecode::Function, CompilerError> {
-        for stmt in program.statements {
+        let statements_to_compile = if program.statements.len() == 1 {
+            if let Statement::Function(func) = &program.statements[0] {
+                if func.name.name == "main" {
+                    &func.body
+                } else {
+                    &program.statements
+                }
+            } else {
+                &program.statements
+            }
+        } else {
+            &program.statements
+        };
+
+        for stmt in statements_to_compile {
             self.last_span = stmt.span();
-            self.compile_statement(stmt)?;
+            self.compile_statement(stmt.clone())?;
         }
         self.chunk.write_byte(Opcode::Return as u8, self.last_span);
         let main_script = crate::bytecode::Function {
@@ -164,11 +178,7 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
-    fn mark_local_initialized(&mut self) {
-        if let Some(local) = self.locals.last_mut() {
-            local.depth = Some(self.scope_depth);
-        }
-    }
+    
 
     fn compile_function_statement(
         &mut self,
@@ -271,15 +281,19 @@ impl<'a> Compiler<'a> {
                 self.end_scope(span);
             }
             Statement::Let(ls) => {
-                // 1. Declare the variable first (adds it as "uninitialized")
                 if self.scope_depth > 0 {
                     self.add_local(ls.name.name.clone(), ls.name.span, ls.mutable)?;
+                } else if !self.globals.contains_key(&ls.name.name) {
+                    self.globals.insert(ls.name.name.clone(), ls.mutable);
+                } else {
+                    return Err(CompilerError::VariableAlreadyDeclared {
+                        name: ls.name.name.clone(),
+                        span: ls.name.span,
+                        src: NamedSource::new(self.file_name, self.source.to_string()),
+                    });
                 }
 
-                // 2. Compile the initializer expression
                 self.compile_expression(ls.value)?;
-
-                // 3. Define the variable (marks it "initialized" or creates global)
                 self.define_variable(&ls.name, ls.mutable);
             }
             // call the fn from "./statements/assignment.rs";
@@ -411,17 +425,22 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
-    fn define_variable(&mut self, name: &Identifier, mutable: bool) {
+    fn mark_local_initialized(&mut self, name: &str) {
+        if let Some(local) = self.locals.iter_mut().rev().find(|l| l.name == name) {
+            local.depth = Some(self.scope_depth);
+        }
+    }
+
+    fn define_variable(&mut self, name: &Identifier, _mutable: bool) {
         // If we're in a local scope, the variable was already added
         // to the locals vector (as uninitialized). Now we just mark
         // it as initialized. The value is already on the stack.
         if self.scope_depth > 0 {
-            self.mark_local_initialized();
+            self.mark_local_initialized(name.name.as_str());
             return;
         }
 
         // It's a global variable.
-        self.globals.insert(name.name.clone(), mutable);
         let idx = self
             .chunk
             .add_constant(PrimitiveValue::String(name.name.clone()));

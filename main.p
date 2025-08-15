@@ -1,5 +1,4 @@
-fn main(): 
+fn main():
     let mut x = 0;
-		type_of(x);
-
-main();
+			let type_of = type_of(x);
+    log("{}", res);
