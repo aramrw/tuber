@@ -644,16 +644,60 @@ impl VM {
                 }
                 Opcode::Log => {
                     let arg_count = self.read_byte() as usize;
-                    let arg_start_index = self.stack.len() - arg_count;
-
-                    let mut output_parts = Vec::with_capacity(arg_count);
-                    for i in 0..arg_count {
-                        let value_str = self.format_value(&self.stack[arg_start_index + i]);
-                        output_parts.push(value_str);
+                    if arg_count == 0 {
+                        println!(); // log() with no arguments prints a newline
+                        self.stack.push(Value::Null);
+                        // No need to truncate the stack since it's empty of args
+                        continue;
                     }
 
-                    println!("{}", output_parts.join(" "));
-                    // Pop the arguments off the stack
+                    let arg_start_index = self.stack.len() - arg_count;
+                    let format_arg = &self.stack[arg_start_index];
+                    let mut did_format = false;
+
+                    // Check if the first argument is a string object
+                    if let Value::Object(idx) = format_arg {
+                        if let Object::String(format_str) = &self.heap.objects[*idx] {
+                            // Only attempt formatting if there are arguments to format
+                            if arg_count > 1 {
+                                let mut result = String::new();
+                                let mut parts = format_str.split("{}");
+                                let mut args = self.stack[arg_start_index + 1..].iter();
+
+                                // Append the first part of the string (before any placeholder)
+                                if let Some(first_part) = parts.next() {
+                                    result.push_str(first_part);
+                                }
+
+                                // Iterate over the remaining parts, interleaving them with arguments
+                                for part in parts {
+                                    if let Some(arg_val) = args.next() {
+                                        // An argument exists for this placeholder
+                                        result.push_str(&self.format_value(arg_val));
+                                    } else {
+                                        // Not enough arguments, so put the placeholder back
+                                        result.push_str("{}");
+                                    }
+                                    result.push_str(part);
+                                }
+
+                                println!("{}", result);
+                                did_format = true;
+                            }
+                        }
+                    }
+
+                    // Fallback: If no formatting was done, just join arguments with spaces
+                    if !did_format {
+                        let mut output_parts = Vec::with_capacity(arg_count);
+                        for i in 0..arg_count {
+                            let value_str = self.format_value(&self.stack[arg_start_index + i]);
+                            output_parts.push(value_str);
+                        }
+                        println!("{}", output_parts.join(" "));
+                    }
+
+                    // Pop the arguments off the stack and push the return value
                     self.stack.truncate(arg_start_index);
                     self.stack.push(Value::Null);
                 }
@@ -807,4 +851,3 @@ impl VM {
         Ok(())
     }
 }
-
