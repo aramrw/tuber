@@ -1,3 +1,4 @@
 fn main():
-	let x = 0;
-	log("{}", x);
+	log("hello");
+	let mut x = 0;
+	x += 1;

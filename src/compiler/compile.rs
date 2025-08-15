@@ -106,7 +106,7 @@ pub enum SymbolLocation {
     Local(usize), // The stack slot for the local variable.
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub enum BuiltinFunction {
     Log,
     TypeOf,
@@ -234,9 +234,7 @@ impl<'a> Compiler<'a> {
         &mut self,
         func: FunctionDeclarationStatement,
     ) -> miette::Result<(), CompilerError> {
-        // --- FIX: START ---
-        // Register the function name in the current (global) scope immediately.
-        // This allows later code in the same compilation pass to resolve this function.
+        // --- Stage 1: Register the function in the parent compiler's scope ---
         let name = func.name.name.clone();
         if self.globals.contains_key(&name) {
             return Err(CompilerError::VariableAlreadyDeclared {
@@ -245,71 +243,68 @@ impl<'a> Compiler<'a> {
                 src: self.named_source.clone(),
             });
         }
-        // Functions are treated as immutable globals.
         self.globals.insert(name, Global { mutable: false });
-        // --- FIX: END ---
 
-        // Initialize a new compiler for this function's scope.
-        // This part remains the same.
-        let mut func_compiler = Compiler::new(self.source, self.file_name);
-        func_compiler.globals = self.globals.clone();
+        // --- Stage 2: Create a dedicated compiler instance FOR THE FUNCTION BODY ---
+        // This new compiler has its own local scope and bytecode chunk,
+        // but it MUST share the heap and other critical context with its parent.
+        let mut func_compiler = Compiler {
+            chunk: Chunk::new(), // A fresh chunk for the function's bytecode
+            // TEMPORARY: Clone the heap. 
+            // A better long-term solution is a mutable reference.
+            heap: self.heap.clone(),
+            break_points: vec![],          // Function has its own loop context
+            globals: self.globals.clone(), // It needs to see all globals
+            locals: Vec::new(),            // A fresh, empty list of locals for the new scope
+            scope_depth: 0,                // Its scope starts at 0, we will begin a new one.
+            source: self.source,
+            file_name: self.file_name,
+            last_span: func.span,
+            named_source: self.named_source.clone(),
+            builtins: self.builtins.clone(),
+        };
 
-        // e// println! ("--- Compiling function: {} ---", func.name.name);
-
-        // Create a new scope for the function body
+        // --- Stage 3: Compile the function body using the new context ---
         func_compiler.begin_scope();
 
-        // Add parameters as the first locals in the new scope
+        // Add parameters as the first locals in the function's scope
         for p in &func.parameters {
-            func_compiler.locals.push(Local {
-                name: p.name.clone(),
-                depth: Some(func_compiler.scope_depth),
-                mutable: false, // Function parameters are immutable
-            });
+            func_compiler.add_local(p.name.clone(), p.span, false)?;
         }
-        // e// println! (
-        //     "func_compiler locals after parameters: {:?}",
-        //     func_compiler.locals
-        // );
 
-        // Compile the function body statements ONCE
+        // Compile the statements of the body
         for stmt in &func.body {
-            func_compiler.last_span = stmt.span();
             func_compiler.compile_statement(stmt.clone())?;
         }
 
-        // e// println! (
-        //     "func_compiler locals after body compilation: {:?}",
-        //     func_compiler.locals
-        // );
-        // e// println! ("--- End compiling function: {} ---", func.name.name);
+        // End the top-level scope for the function
+        func_compiler.end_scope(func.span);
 
-        // Add an implicit 'return null' if the function doesn't end with a return statement
-        let func_span = func.span;
+        // --- Stage 4: Finalize the function object ---
+
+        // Add an implicit 'return null' if the function doesn't end with one.
         let null_const_idx = func_compiler.chunk.add_constant(Value::Null);
+        func_compiler.emit_constant(null_const_idx, func.span);
         func_compiler
             .chunk
-            .write_byte(Opcode::Constant as u8, func_span);
-        func_compiler
-            .chunk
-            .write_byte(null_const_idx as u8, func_span);
-        func_compiler
-            .chunk
-            .write_byte(Opcode::Return as u8, func_span);
+            .write_byte(Opcode::Return as u8, func.span);
 
-        // Create the final function object
+        // The heap from the function compiler might have new objects (e.g. strings).
+        // We must update the parent compiler's heap to reflect this.
+        self.heap = func_compiler.heap;
+
         let compiled_fn = crate::bytecode::Function {
             name: func.name.name.clone(),
             arity: func.parameters.len(),
             chunk: func_compiler.chunk,
         };
 
-        // Create the heap object
+        // Create the heap object in the PARENT compiler
         let function_obj = crate::heap::Object::Function(Box::new(compiled_fn));
-        // Add it to the heap and get an index
         let obj_idx = self.heap.add_object(function_obj);
-        // Create a value that points to it
         let const_idx = self.chunk.add_constant(Value::Object(obj_idx));
+
+        // Emit the code to create the function object and define it as a global variable.
         self.emit_constant(const_idx, func.name.span);
         self.define_variable(&func.name, false);
 

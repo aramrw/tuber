@@ -1,7 +1,7 @@
 use crate::bytecode::Function;
 
 // The Heap now owns a single, unified list of all objects.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Heap {
     pub objects: Vec<Object>,
 }

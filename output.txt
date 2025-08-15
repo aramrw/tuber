@@ -1,0 +1,3326 @@
+--- PROJECT STRUCTURE ---
+.
+├── Cargo.toml
+├── ideas.p
+├── issues.md
+├── main.p
+├── output.txt
+├── README.md
+├── run.sh
+├── snapshot.sh
+└── src
+    ├── ast.rs
+    ├── bytecode.rs
+    ├── compiler
+    │   ├── compile.rs
+    │   ├── function_calls
+    │   │   ├── fc.rs
+    │   │   └── mod.rs
+    │   ├── mod.rs
+    │   └── statements
+    │       ├── assignment.rs
+    │       └── mod.rs
+    ├── heap.rs
+    ├── lib.rs
+    ├── main.rs
+    ├── parser.rs
+    └── vm.rs
+
+5 directories, 21 files
+
+
+
+--- FILE CONTENTS ---
+--- FILE: ./main.p ---
+fn main():
+	let mut x = 0;
+	x += 1;
+---
+
+
+--- FILE: ./snapshot.sh ---
+#!/bin/bash
+
+# A script to create a clean, text-based snapshot of a project for AI analysis.
+# It shows the directory tree and then the content of relevant files.
+
+# --- 1. Display the Project Structure ---
+# Use `tree` to show a clean directory structure.
+# The -I flag ignores patterns. We exclude build artifacts and lock files.
+echo "--- PROJECT STRUCTURE ---"
+tree -I "target|*.lock|*.log|debug|release"
+echo -e "\n\n"
+
+
+# --- 2. Display the File Contents ---
+# Find all relevant source files and print their content with a clear header.
+echo "--- FILE CONTENTS ---"
+find . -path ./target -prune -o -type f \( \
+  -name "*.rs" -o \
+  -name "*.toml" -o \
+  -name "*.p" -o \
+  -name "*.sh" -o \
+  -name "main.p" \
+\) -print0 | while IFS= read -r -d $'\0' file; do
+  # Print a clear, machine-readable header for each file
+  echo "--- FILE: $file ---"
+  # Print the file content
+  cat "$file"
+  # Print a footer and a couple of newlines for readability
+  echo -e "---\n\n"
+done
+---
+
+
+--- FILE: ./src/ast.rs ---
+use miette::SourceSpan;
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct Program {
+    pub statements: Vec<Statement>,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct FunctionDeclarationStatement {
+    pub name: Identifier,
+    pub parameters: Vec<Identifier>,
+    pub body: Vec<Statement>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct LoopStatement {
+    pub body: Vec<Statement>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct BoolLiteral {
+    pub value: bool,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct ReturnStatement {
+    pub value: Option<Expression>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct LetStatement {
+    pub name: Identifier,
+    pub value: Expression,
+    pub span: SourceSpan,
+    pub mutable: bool,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct WhileStatement {
+    pub condition: Expression,
+    pub body: Vec<Statement>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct AssignmentStatement {
+    pub name: Identifier,
+    pub operator: AssignmentOperator,
+    pub value: Expression,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub enum AssignmentOperator {
+    Assign,     // =
+    PlusAssign, // +=
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct IfStatement {
+    pub condition: Expression,
+    pub then_branch: Vec<Statement>,
+    pub else_branch: Option<Vec<Statement>>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct BreakStatement {
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct BlockStatement {
+    pub statements: Vec<Statement>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub enum Statement {
+    Let(LetStatement),
+    Expression(Expression),
+    Loop(LoopStatement),
+    Return(ReturnStatement),
+    Assignment(AssignmentStatement),
+    If(IfStatement),
+    Break(BreakStatement),
+    While(WhileStatement),
+    Block(BlockStatement),
+    Function(FunctionDeclarationStatement),
+}
+
+impl Statement {
+    pub fn span(&self) -> SourceSpan {
+        match self {
+            Statement::Let(s) => s.span,
+            Statement::Expression(e) => e.span(),
+            Statement::Loop(s) => s.span,
+            Statement::Return(s) => s.span,
+            Statement::Assignment(s) => s.span,
+            Statement::If(s) => s.span,
+            Statement::Break(s) => s.span,
+            Statement::While(s) => s.span,
+            Statement::Block(s) => s.span,
+            Statement::Function(s) => s.span,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct Identifier {
+    pub name: String,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct NumberLiteral {
+    pub value: f64,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct StringLiteral {
+    pub value: String,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct FunctionCallExpression {
+    pub callee: Box<Expression>,
+    pub arguments: Vec<Expression>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct BinaryExpression {
+    pub left: Box<Expression>,
+    pub operator: BinaryOperator,
+    pub right: Box<Expression>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub enum BinaryOperator {
+    Plus,
+    EqEq,
+    BangEq,
+    Lt,
+    Gt,
+    Geq,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct GroupedExpression {
+    pub expression: Box<Expression>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum UnaryOperator {
+    Not,
+    Negate,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct UnaryExpression {
+    pub operator: UnaryOperator,
+    /// The expression to the right of the operator
+    pub right: Box<Expression>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct IndexExpression {
+    pub callee: Box<Expression>,
+    pub index: Box<Expression>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub enum Expression {
+    Binary(BinaryExpression),
+    Identifier(Identifier),
+    NumberLiteral(NumberLiteral),
+    StringLiteral(StringLiteral),
+    FunctionCall(FunctionCallExpression),
+    Grouped(GroupedExpression),
+    BoolLiteral(BoolLiteral),
+    Unary(UnaryExpression),
+    Index(IndexExpression),
+}
+
+impl Expression {
+    pub fn span(&self) -> SourceSpan {
+        match self {
+            Expression::Binary(b) => b.span,
+            Expression::Identifier(id) => id.span,
+            Expression::NumberLiteral(n) => n.span,
+            Expression::StringLiteral(s) => s.span,
+            Expression::FunctionCall(fc) => fc.span,
+            Expression::Grouped(g) => g.span,
+            Expression::BoolLiteral(b) => b.span,
+            Expression::Unary(u) => u.span,
+            Expression::Index(i) => i.span,
+        }
+    }
+}
+---
+
+
+--- FILE: ./src/bytecode.rs ---
+use derive_more::Display;
+use miette::SourceSpan;
+use num_derive::{FromPrimitive, ToPrimitive};
+
+#[derive(Debug, Clone, Copy, FromPrimitive, ToPrimitive, Display)]
+#[repr(u8)]
+pub enum Opcode {
+    Constant,
+    Constant16,
+    Add,
+    Not,
+    Subtract,
+    Multiply,
+    Divide,
+    Negate,
+    Return,
+    DefineGlobal,
+    SetGlobal,
+    GetGlobal,
+    Log,
+    DefineGlobal16,
+    GetGlobal16,
+    SetGlobal16,
+    Jump,
+    JumpIfFalse,
+    Equal,
+    NotEqual,
+    Less,
+    Greater,
+    Geq,
+    Pop,
+    GetLocal,
+    SetLocal,
+    GetLocal16,
+    SetLocal16,
+    Call,
+    Index,
+    TypeOf,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Function {
+    pub arity: usize,
+    pub chunk: Chunk,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Display)]
+pub enum Value {
+    Null,
+    Bool(bool),
+    Number(f64),
+    Object(usize),
+}
+
+impl Value {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::Null => "<null>",
+            Self::Bool(_) => "bool",
+            Self::Number(_) => "number",
+            Self::Object(_) => "obj",
+        }
+    }
+    pub fn is_object(&self) -> bool {
+        matches!(self, Self::Object(_))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chunk {
+    pub code: Vec<u8>,
+    pub constants: Vec<Value>,
+    pub spans: Vec<SourceSpan>,
+}
+
+impl Chunk {
+    pub fn new() -> Self {
+        Chunk {
+            code: vec![],
+            constants: vec![],
+            spans: vec![],
+        }
+    }
+
+    pub fn write_byte(&mut self, byte: u8, span: SourceSpan) {
+        self.code.push(byte);
+        self.spans.push(span);
+    }
+
+    pub fn add_constant(&mut self, value: Value) -> usize {
+        self.constants.push(value);
+        self.constants.len() - 1
+    }
+
+    pub fn write_u16(&mut self, value: u16, span: SourceSpan) {
+        self.write_byte((value >> 8) as u8, span);
+        self.write_byte(value as u8, span);
+    }
+}
+---
+
+
+--- FILE: ./src/parser.rs ---
+use logos::Logos;
+use miette::{NamedSource, SourceSpan};
+
+use crate::SOURCE_CONTEXT;
+use crate::ast::{
+    self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator,
+    BreakStatement, Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement,
+    IndexExpression, LetStatement, LoopStatement, NumberLiteral, Program, ReturnStatement,
+    Statement, StringLiteral, WhileStatement,
+};
+
+fn unescape_string(s: &str) -> String {
+    let mut unescaped = String::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => unescaped.push('\n'),
+                Some('t') => unescaped.push('\t'),
+                Some('r') => unescaped.push('\r'),
+                Some('\\') => unescaped.push('\\'),
+                Some('"') => unescaped.push('"'),
+                Some(other) => {
+                    unescaped.push('\\');
+                    unescaped.push(other);
+                }
+                None => unescaped.push('\\'),
+            }
+        } else {
+            unescaped.push(c);
+        }
+    }
+    unescaped
+}
+
+#[derive(Logos, Debug, PartialEq, Clone)]
+#[logos(skip(r"(//[^\n]*)"))]
+pub enum PaperToken {
+    #[token("\n")]
+    Newline,
+
+    Indent,
+    Dedent,
+
+    #[token("[")]
+    LeftBracket,
+
+    #[token("]")]
+    RightBracket,
+
+    #[token("fn")]
+    Fn,
+
+    #[token("let")]
+    Let,
+
+    #[token("mut")]
+    Mut,
+
+    /// ":"
+    #[token(":")]
+    Colon,
+
+    #[token("|")]
+    VerticalBar,
+
+    #[token("==")]
+    EqEq,
+    #[token("!=")]
+    BangEq,
+    #[token("+=")]
+    PlusAssign,
+    #[token("=")]
+    Assign,
+    #[token("+")]
+    Plus,
+    #[token("<")]
+    Lt,
+    #[token(">")]
+    Gt,
+    #[token(">=")]
+    Geq,
+    #[token(";")]
+    Semicolon,
+
+    #[token("(")]
+    LeftParenthesis,
+    #[token(")")]
+    RightParenthesis,
+
+    #[token(",")]
+    Comma,
+
+    #[token("{")]
+    LeftBrace,
+    #[token("}")]
+    RightBrace,
+
+    #[token("loop")]
+    Loop,
+
+    #[token("if")]
+    If,
+    #[token("else")]
+    Else,
+
+    #[token("->")]
+    Return,
+
+    #[token("while")]
+    While,
+
+    #[regex(r#""([^"]*)""#, |lex| {
+        let content = &lex.slice()[1..lex.slice().len() - 1];
+        unescape_string(content)
+    })]
+    String(String),
+
+    #[regex(r"[0-9]+(\.[0-9]+)?", |lex| lex.slice().parse().ok())]
+    Number(f64),
+
+    #[regex("[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
+    Ident(String),
+
+    #[token("break")]
+    Break,
+
+    #[token("true")]
+    True,
+
+    #[token("false")]
+    False,
+
+    #[token("!")]
+    Bang,
+}
+
+#[derive(thiserror::Error, Debug, miette::Diagnostic)]
+#[error("Parsing error")]
+#[diagnostic(code(paper::parser::error))]
+pub enum ParserError {
+    #[error("Indentation error: {message}")]
+    #[diagnostic(help("{help_message}"))]
+    IndentationError {
+        message: String,
+        help_message: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Problematic indentation here")]
+        span: SourceSpan,
+    },
+
+    #[error("Unexpected token: {found:?}")]
+    /* The parser encountered a token it didn't expect. */
+    #[diagnostic(help("{expected_msg}"))]
+    UnexpectedToken {
+        found: PaperToken,
+        expected: Option<PaperToken>,
+        expected_msg: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Unexpected token here")]
+        span: SourceSpan,
+    },
+
+    #[error("Expected an identifier, but found {found:?}")]
+    #[diagnostic(help("Expected an identifier after 'let'. For example: 'let myVar = 10;'"))]
+    ExpectedIdentifier {
+        found: PaperToken,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Expected identifier here")]
+        span: SourceSpan,
+    },
+
+    #[error("Expected a semicolon, but found {found:?}")]
+    #[diagnostic(help("Statements must be terminated with a semicolon."))]
+    ExpectedSemicolon {
+        found: PaperToken,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Expected semicolon here")]
+        span: SourceSpan,
+    },
+
+    #[error("Unexpected end of input.")]
+    #[diagnostic(help("The file ended unexpectedly."))]
+    UnexpectedEndOfInput {
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Unexpected end of input here")]
+        span: SourceSpan,
+    },
+}
+
+// Helper to create NamedSource from the global context
+fn create_named_source() -> NamedSource<String> {
+    let context = SOURCE_CONTEXT.read();
+    if let Some(ctx) = context.as_ref() {
+        NamedSource::new(&ctx.file_name, ctx.source.clone())
+    } else {
+        // Fallback in case context is not set
+        NamedSource::new("unknown", "".to_string())
+    }
+}
+
+pub struct PaperParser<'a> {
+    tokens: &'a [(PaperToken, SourceSpan)],
+    current: usize,
+}
+
+impl<'a> PaperParser<'a> {
+    fn parse_unary_expression(&mut self) -> miette::Result<Expression, ParserError> {
+        if self.peek().map_or(false, |(t, _)| *t == PaperToken::Bang) {
+            // We've confirmed the token is '!', so it's safe to unwrap.
+            let (_, op_span) = self.advance().unwrap();
+            let op_span = *op_span; // Copy the span value to drop the borrow.
+
+            // Recursively call to handle multiple `!`'s, e.g., `!!variable`
+            let right = self.parse_unary_expression()?;
+            let span = combine_spans(op_span, right.span());
+
+            return Ok(Expression::Unary(ast::UnaryExpression {
+                operator: ast::UnaryOperator::Not,
+                right: Box::new(right),
+                span,
+            }));
+        }
+
+        // If there's no unary operator, move on to higher-precedence expressions
+        self.parse_left_expression()
+    }
+
+    fn parse_while_statement(&mut self) -> miette::Result<Statement, ParserError> {
+        let (_, while_span) = self.expect(PaperToken::While)?;
+        let condition = self.parse_expression()?;
+        self.expect(PaperToken::Colon)?;
+
+        let body = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Indent) {
+            // Multi-line block
+            self.expect(PaperToken::Indent)?;
+            let mut statements = Vec::new();
+            while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
+                statements.push(self.parse_statement()?);
+            }
+            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
+            statements
+        } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
+            // If there's a newline but no indent, it's an indentation error
+            let (_, span) = self.expect(PaperToken::Newline)?; // Consume the newline
+            return Err(ParserError::IndentationError {
+                message: "Expected an indented block after 'while' condition.".to_string(),
+                help_message: "Blocks of code (like while loops) must be indented.".to_string(),
+                src: create_named_source(),
+                span,
+            });
+        } else {
+            // If it's not an indent and not a newline, it's a single-line statement
+            vec![self.parse_statement()?]
+        };
+
+        let end_span = body.last().map_or(while_span, |s| s.span());
+
+        Ok(Statement::While(WhileStatement {
+            condition,
+            body,
+            span: combine_spans(while_span, end_span),
+        }))
+    }
+
+    pub fn new(tokens: &'a [(PaperToken, SourceSpan)]) -> Self {
+        Self { tokens, current: 0 }
+    }
+
+        pub fn parse_program(&mut self) -> miette::Result<Program, ParserError> {
+        let mut statements = Vec::new();
+        while !self.is_at_end() {
+            // e// println! ("Parser: parse_program loop. Peeking: {peek_token:?}", peek_token = self.peek());
+            statements.push(self.parse_statement()?);
+            // e// println! ("Parser: parse_program loop. After statement. Current token: {current_token:?}", current_token = self.tokens.get(self.current));
+        }
+        Ok(Program { statements })
+    }
+
+    fn parse_break_statement(&mut self) -> miette::Result<BreakStatement, ParserError> {
+        let (_, start_span) = self.expect(PaperToken::Break)?;
+        let (_, end_span) = self.expect(PaperToken::Semicolon)?;
+
+        Ok(BreakStatement {
+            span: combine_spans(start_span, end_span),
+        })
+    }
+
+    fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {
+        // // println! ("!!! Parsing statement, next token is {:?}", self.peek());
+        match self.peek() {
+            Some((PaperToken::Indent, _)) => {
+                let (_, token_span) = self.expect(PaperToken::Indent)?;
+
+                let source_context_guard = SOURCE_CONTEXT.read();
+                let source_str = &source_context_guard.as_ref().unwrap().source; // Access the source string directly
+
+                // Calculate the line start offset
+                let line_start_offset = source_str[..token_span.offset()].rfind('\n').map_or(0, |i| i + 1);
+
+                // Calculate the length of leading whitespace
+                let line_content = &source_str[line_start_offset..]; // From line start to end of source
+                let leading_whitespace_len = line_content.chars().take_while(|c| c.is_whitespace()).count();
+
+                // Create the correct span
+                let correct_span = SourceSpan::from((line_start_offset, leading_whitespace_len));
+
+                return Err(ParserError::IndentationError {
+                    message: "Too much indentation.".to_string(),
+                    help_message: "This line is over-indented. Remove some indentation.".to_string(),
+                    src: create_named_source(), // Still need to pass NamedSource
+                    span: correct_span,
+                });
+            }
+            Some((PaperToken::Fn, _)) => Ok(Statement::Function(self.parse_function_statement()?)),
+            Some((PaperToken::Return, _)) => Ok(Statement::Return(self.parse_return_statement()?)),
+            Some((PaperToken::Break, _)) => Ok(Statement::Break(self.parse_break_statement()?)),
+            Some((PaperToken::Let, _)) => Ok(Statement::Let(self.parse_let_statement()?)),
+            Some((PaperToken::If, _)) => Ok(Statement::If(self.parse_if_statement()?)),
+            Some((PaperToken::While, _)) => self.parse_while_statement(),
+            Some((PaperToken::Loop, _)) => Ok(Statement::Loop(self.parse_loop_statement()?)),
+            Some((PaperToken::Ident(_), _)) => {
+                if let Some((next_tok, _)) = self.tokens.get(self.current + 1) {
+                    if *next_tok == PaperToken::Assign || *next_tok == PaperToken::PlusAssign {
+                        let (ident_tok, ident_span) = self.advance().cloned().unwrap();
+                        let name = match ident_tok {
+                            PaperToken::Ident(s) => s.clone(),
+                            _ => unreachable!(),
+                        };
+                        let ident = Identifier {
+                            name,
+                            span: ident_span.clone(),
+                        };
+                        let assignment =
+                            self.parse_assignment_statement(ident, ident_span.clone())?;
+                        return Ok(Statement::Assignment(assignment));
+                    }
+                }
+                let expr = self.parse_expression()?;
+                self.expect(PaperToken::Semicolon)?;
+                Ok(Statement::Expression(expr))
+            }
+            _ => {
+                let expr = self.parse_expression()?;
+                self.expect(PaperToken::Semicolon)?;
+                Ok(Statement::Expression(expr))
+            }
+        }
+    }
+
+    fn parse_function_statement(
+        &mut self,
+    ) -> miette::Result<ast::FunctionDeclarationStatement, ParserError> {
+        let (_, start_span) = self.expect(PaperToken::Fn)?;
+        let (name_tok, name_span) = self.expect_identifier()?;
+        let name = Identifier {
+            name: match name_tok {
+                PaperToken::Ident(s) => s,
+                _ => unreachable!(),
+            },
+            span: name_span,
+        };
+
+        self.expect(PaperToken::LeftParenthesis)?;
+        let mut parameters = Vec::new();
+        if !self
+            .peek()
+            .map_or(false, |(t, _)| *t == PaperToken::RightParenthesis)
+        {
+            loop {
+                let (param_tok, param_span) = self.expect_identifier()?;
+                parameters.push(Identifier {
+                    name: match param_tok {
+                        PaperToken::Ident(s) => s,
+                        _ => unreachable!(),
+                    },
+                    span: param_span,
+                });
+                if !self.peek().map_or(false, |(t, _)| *t == PaperToken::Comma) {
+                    break;
+                }
+                self.expect(PaperToken::Comma)?;
+            }
+        }
+        self.expect(PaperToken::RightParenthesis)?;
+        self.expect(PaperToken::Colon)?;
+
+        let body = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Indent) {
+            // Multi-line block
+            self.expect(PaperToken::Indent)?;
+            let mut statements = Vec::new();
+            while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
+                // e// println! ("Parser: Inside function body loop. Peeking: {peek_token:?}", peek_token = self.peek());
+                statements.push(self.parse_statement()?);
+                // e// println! ("Parser: After parsing statement. Current token: {current_token:?}", current_token = self.tokens.get(self.current));
+            }
+            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
+            statements
+        } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
+            // If there's a newline but no indent, it's an indentation error
+            let (_, span) = self.expect(PaperToken::Newline)?; // Consume the newline
+            return Err(ParserError::IndentationError {
+                message: "Expected an indented block after function declaration.".to_string(),
+                help_message: "Blocks of code (like function bodies) must be indented.".to_string(),
+                src: create_named_source(),
+                span,
+            });
+        } else {
+            // If it's not an indent and not a newline, it's a single-line statement
+            vec![self.parse_statement()?]
+        };
+
+        let end_span = body.last().map_or(start_span, |s| s.span());
+
+        Ok(ast::FunctionDeclarationStatement {
+            name,
+            parameters,
+            body,
+            span: combine_spans(start_span, end_span),
+        })
+    }
+
+    fn parse_return_statement(&mut self) -> miette::Result<ReturnStatement, ParserError> {
+        let (_, start_span) = self.expect(PaperToken::Return)?;
+        let mut value = None;
+        if !self
+            .peek()
+            .map_or(false, |(t, _)| *t == PaperToken::Semicolon)
+        {
+            value = Some(self.parse_expression()?);
+        }
+        let (_, end_span) = self.expect(PaperToken::Semicolon)?;
+        Ok(ReturnStatement {
+            value,
+            span: combine_spans(start_span, end_span),
+        })
+    }
+
+    fn parse_loop_statement(&mut self) -> miette::Result<LoopStatement, ParserError> {
+        let (_, loop_span) = self.expect(PaperToken::Loop)?;
+        self.expect(PaperToken::Colon)?;
+
+        let body = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Indent) {
+            // Multi-line block
+            self.expect(PaperToken::Indent)?;
+            let mut statements = Vec::new();
+            while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
+                statements.push(self.parse_statement()?);
+            }
+            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
+            statements
+        } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
+            // If there's a newline but no indent, it's an indentation error
+            let (_, span) = self.expect(PaperToken::Newline)?; // Consume the newline
+            return Err(ParserError::IndentationError {
+                message: "Expected an indented block after 'loop' declaration.".to_string(),
+                help_message: "Blocks of code (like loop bodies) must be indented.".to_string(),
+                src: create_named_source(),
+                span,
+            });
+        } else {
+            // If it's not an indent and not a newline, it's a single-line statement
+            vec![self.parse_statement()?]
+        };
+
+        let end_span = body.last().map_or(loop_span, |s| s.span());
+
+        Ok(LoopStatement {
+            body,
+            span: combine_spans(loop_span, end_span),
+        })
+    }
+
+    fn parse_let_statement(&mut self) -> miette::Result<LetStatement, ParserError> {
+        let (_, let_span) = self.expect(PaperToken::Let)?;
+
+        let mutable = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Mut) {
+            self.advance(); // consume 'mut'
+            true
+        } else {
+            false
+        };
+
+        let (name_tok, name_span) = self.expect_identifier()?;
+        let name = match name_tok {
+            PaperToken::Ident(s) => s.clone(),
+            _ => unreachable!(),
+        };
+        let ident = Identifier {
+            name,
+            span: name_span,
+        };
+        self.expect(PaperToken::Assign)?;
+        let value = self.parse_expression()?;
+
+        let span_before_advance = self.current_span();
+        let (semi_tok, semi_span) =
+            self.advance()
+                .ok_or_else(|| ParserError::UnexpectedEndOfInput {
+                    span: span_before_advance,
+                    src: create_named_source(),
+                })?;
+        if *semi_tok != PaperToken::Semicolon {
+            return Err(ParserError::ExpectedSemicolon {
+                found: semi_tok.clone(),
+                span: *semi_span,
+                src: create_named_source(),
+            });
+        }
+
+        Ok(LetStatement {
+            name: ident,
+            value,
+            span: combine_spans(let_span, *semi_span),
+            mutable,
+        })
+    }
+
+    fn expect(
+        &mut self,
+        expected: PaperToken,
+    ) -> miette::Result<(PaperToken, SourceSpan), ParserError> {
+        let span_before_advance = self.current_span();
+        let next = self
+            .advance()
+            .ok_or_else(|| ParserError::UnexpectedEndOfInput {
+                span: span_before_advance,
+                src: create_named_source(),
+            })?;
+        if next.0 == expected {
+            Ok((next.0.clone(), next.1))
+        } else {
+            Err(ParserError::UnexpectedToken {
+                found: next.0.clone(),
+                expected: None,
+                expected_msg: format!("Expected {:?}", expected),
+                span: next.1,
+                src: create_named_source(),
+            })
+        }
+    }
+
+    fn expect_identifier(&mut self) -> miette::Result<(PaperToken, SourceSpan), ParserError> {
+        let span_before_advance = self.current_span();
+        let next = self
+            .advance()
+            .ok_or_else(|| ParserError::UnexpectedEndOfInput {
+                span: span_before_advance,
+                src: create_named_source(),
+            })?;
+        match next.0 {
+            PaperToken::Ident(_) => Ok((next.0.clone(), next.1)),
+            _ => Err(ParserError::ExpectedIdentifier {
+                found: next.0.clone(),
+                span: next.1,
+                src: create_named_source(),
+            }),
+        }
+    }
+
+    fn parse_assignment_statement(
+        &mut self,
+        name: Identifier,
+        _name_span: SourceSpan,
+    ) -> miette::Result<AssignmentStatement, ParserError> {
+        let span_before_advance = self.current_span();
+        let next = self
+            .advance()
+            .ok_or_else(|| ParserError::UnexpectedEndOfInput {
+                span: span_before_advance,
+                src: create_named_source(),
+            })?;
+        let op = next.0.clone();
+        let op_span = next.1;
+
+        let operator = match op {
+            PaperToken::Assign => AssignmentOperator::Assign,
+            PaperToken::PlusAssign => AssignmentOperator::PlusAssign,
+            _ => {
+                return Err(ParserError::UnexpectedToken {
+                    found: op.clone(),
+                    expected: None,
+                    expected_msg: "Expected assignment operator".to_string(),
+                    span: op_span,
+                    src: create_named_source(),
+                });
+            }
+        };
+
+        let value = self.parse_expression()?;
+
+        let span_before_advance = self.current_span();
+        let (semi_tok, semi_span) =
+            self.advance()
+                .ok_or_else(|| ParserError::UnexpectedEndOfInput {
+                    span: span_before_advance,
+                    src: create_named_source(),
+                })?;
+        if *semi_tok != PaperToken::Semicolon {
+            return Err(ParserError::ExpectedSemicolon {
+                found: semi_tok.clone(),
+                span: *semi_span,
+                src: create_named_source(),
+            });
+        }
+
+        Ok(AssignmentStatement {
+            name: name.clone(),
+            operator,
+            value,
+            span: combine_spans(name.span, *semi_span),
+        })
+    }
+
+    fn parse_if_statement(&mut self) -> miette::Result<IfStatement, ParserError> {
+        let (_, if_span) = self.expect(PaperToken::If)?;
+        let condition = self.parse_expression()?;
+        self.expect(PaperToken::Colon)?;
+
+        let then_branch = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Indent) {
+            // Multi-line block
+            self.expect(PaperToken::Indent)?;
+            let mut statements = Vec::new();
+            while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
+                statements.push(self.parse_statement()?);
+            }
+            let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
+            statements
+        } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
+            // If there's a newline but no indent, it's an indentation error
+            let (_, span) = self.expect(PaperToken::Newline)?; // Consume the newline
+            return Err(ParserError::IndentationError {
+                message: "Expected an indented block after 'if' condition.".to_string(),
+                help_message: "Blocks of code (like if statements) must be indented.".to_string(),
+                src: create_named_source(),
+                span,
+            });
+        } else {
+            // Single-line statement
+            vec![self.parse_statement()?]
+        };
+
+        let mut end_span = then_branch.last().unwrap().span();
+        let else_branch = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Else) {
+            self.advance(); // consume 'else'
+            self.expect(PaperToken::Colon)?;
+
+            let else_statements = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Indent) {
+                // Multi-line else block
+                self.expect(PaperToken::Indent)?;
+                let mut statements = Vec::new();
+                while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
+                    statements.push(self.parse_statement()?);
+                }
+                let (_, dedent_span) = self.expect(PaperToken::Dedent)?;
+                statements
+            } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
+                // If there's a newline but no indent, it's an indentation error
+                let (_, span) = self.expect(PaperToken::Newline)?; // Consume the newline
+                return Err(ParserError::IndentationError {
+                    message: "Expected an indented block after 'else' keyword.".to_string(),
+                    help_message: "Blocks of code (like else statements) must be indented.".to_string(),
+                    src: create_named_source(),
+                    span,
+                });
+            } else {
+                // Single-line else
+                vec![self.parse_statement()?]
+            };
+            end_span = else_statements.last().unwrap().span();
+            Some(else_statements)
+        } else {
+            None
+        };
+
+        Ok(IfStatement {
+            condition,
+            then_branch,
+            else_branch,
+            span: combine_spans(if_span, end_span),
+        })
+    }
+
+    fn parse_expression(&mut self) -> miette::Result<Expression, ParserError> {
+        self.parse_equality_expression()
+    }
+
+    fn parse_equality_expression(&mut self) -> miette::Result<Expression, ParserError> {
+        let mut expr = self.parse_comparison_expression()?;
+        loop {
+            if let Some((PaperToken::EqEq, _)) = self.peek() {
+                self.advance();
+                let right = self.parse_comparison_expression()?;
+                let span = combine_spans(expr.span(), right.span());
+                expr = Expression::Binary(BinaryExpression {
+                    left: Box::new(expr),
+                    operator: BinaryOperator::EqEq,
+                    right: Box::new(right),
+                    span,
+                });
+                continue;
+            } else if let Some((PaperToken::BangEq, _)) = self.peek() {
+                self.advance();
+                let right = self.parse_comparison_expression()?;
+                let span = combine_spans(expr.span(), right.span());
+                expr = Expression::Binary(BinaryExpression {
+                    left: Box::new(expr),
+                    operator: BinaryOperator::BangEq,
+                    right: Box::new(right),
+                    span,
+                });
+                continue;
+            }
+            break;
+        }
+        Ok(expr)
+    }
+
+    fn parse_addition_expression(&mut self) -> miette::Result<Expression, ParserError> {
+        let mut expr = self.parse_unary_expression()?; // <-- Changed from parse_left_expression
+        loop {
+            if let Some((PaperToken::Plus, _)) = self.peek() {
+                self.advance();
+                let right = self.parse_unary_expression()?; // <-- Changed from parse_left_expression
+                let span = combine_spans(expr.span(), right.span());
+                expr = Expression::Binary(BinaryExpression {
+                    left: Box::new(expr),
+                    operator: BinaryOperator::Plus,
+                    right: Box::new(right),
+                    span,
+                });
+                continue;
+            }
+            break;
+        }
+        Ok(expr)
+    }
+
+    fn parse_comparison_expression(&mut self) -> miette::Result<Expression, ParserError> {
+        let mut expr = self.parse_addition_expression()?;
+        loop {
+            match self.peek() {
+                Some((PaperToken::Geq, _)) => {
+                    self.advance();
+                    let right = self.parse_addition_expression()?;
+                    let span = combine_spans(expr.span(), right.span());
+                    expr = Expression::Binary(BinaryExpression {
+                        left: Box::new(expr),
+                        operator: BinaryOperator::Geq,
+                        right: Box::new(right),
+                        span,
+                    });
+                    continue;
+                }
+                Some((PaperToken::Lt, _)) => {
+                    self.advance();
+                    let right = self.parse_addition_expression()?;
+                    let span = combine_spans(expr.span(), right.span());
+                    expr = Expression::Binary(BinaryExpression {
+                        left: Box::new(expr),
+                        operator: BinaryOperator::Lt,
+                        right: Box::new(right),
+                        span,
+                    });
+                    continue;
+                }
+                Some((PaperToken::Gt, _)) => {
+                    self.advance();
+                    let right = self.parse_addition_expression()?;
+                    let span = combine_spans(expr.span(), right.span());
+                    expr = Expression::Binary(BinaryExpression {
+                        left: Box::new(expr),
+                        operator: BinaryOperator::Gt,
+                        right: Box::new(right),
+                        span,
+                    });
+                    continue;
+                }
+                _ => (),
+            }
+            break;
+        }
+        Ok(expr)
+    }
+
+    fn parse_call_expression(&mut self) -> miette::Result<Expression, ParserError> {
+        let mut expr = self.parse_primary_expression()?;
+
+        loop {
+            if self
+                .peek()
+                .map_or(false, |(t, _)| *t == PaperToken::LeftParenthesis)
+            {
+                expr = self.finish_call_expression(expr)?;
+            } else {
+                break;
+            }
+        }
+        Ok(expr)
+    }
+
+    fn finish_call_expression(
+        &mut self,
+        callee: Expression,
+    ) -> miette::Result<Expression, ParserError> {
+        self.expect(PaperToken::LeftParenthesis)?;
+        let mut args = Vec::new();
+
+        if !self
+            .peek()
+            .map_or(false, |(t, _)| *t == PaperToken::RightParenthesis)
+        {
+            loop {
+                args.push(self.parse_expression()?);
+                if !self.peek().map_or(false, |(t, _)| *t == PaperToken::Comma) {
+                    break;
+                }
+                self.expect(PaperToken::Comma)?;
+            }
+        }
+
+        let (_, end_span) = self.expect(PaperToken::RightParenthesis)?;
+        let span = combine_spans(callee.span(), end_span);
+
+        Ok(Expression::FunctionCall(FunctionCallExpression {
+            callee: Box::new(callee),
+            arguments: args,
+            span,
+        }))
+    }
+
+    fn parse_primary_expression(&mut self) -> miette::Result<Expression, ParserError> {
+        let span_before_advance = self.current_span();
+        let cur = self
+            .advance()
+            .ok_or_else(|| ParserError::UnexpectedEndOfInput {
+                span: span_before_advance,
+                src: create_named_source(),
+            })?;
+
+        let tok = cur.0.clone();
+        let span = cur.1;
+        match tok {
+            PaperToken::Number(n) => {
+                Ok(Expression::NumberLiteral(NumberLiteral { value: n, span }))
+            }
+            PaperToken::Ident(s) => Ok(Expression::Identifier(Identifier { name: s, span })),
+            PaperToken::String(s) => {
+                Ok(Expression::StringLiteral(StringLiteral { value: s, span }))
+            }
+            PaperToken::True => Ok(Expression::BoolLiteral(ast::BoolLiteral {
+                value: true,
+                span,
+            })),
+            PaperToken::False => Ok(Expression::BoolLiteral(ast::BoolLiteral {
+                value: false,
+                span,
+            })),
+            PaperToken::LeftParenthesis => {
+                let expr = self.parse_expression()?;
+                let (_, end_span) = self.expect(PaperToken::RightParenthesis)?;
+                Ok(Expression::Grouped(GroupedExpression {
+                    expression: Box::new(expr),
+                    span: combine_spans(span, end_span),
+                }))
+            }
+            _ => Err(ParserError::UnexpectedToken {
+                found: tok,
+                expected: None,
+                expected_msg:
+                    "Expected a number, identifier, string literal, or grouped expression."
+                        .to_string(),
+                span,
+                src: create_named_source(),
+            }),
+        }
+    }
+
+    fn finish_index_expression(
+        &mut self,
+        callee: Expression,
+    ) -> miette::Result<Expression, ParserError> {
+        self.expect(PaperToken::LeftBracket)?;
+        let index = self.parse_expression()?;
+        let (_, end_span) = self.expect(PaperToken::RightBracket)?;
+        Ok(Expression::Index(IndexExpression {
+            callee: Box::new(callee.clone()),
+            index: Box::new(index),
+            span: combine_spans(callee.span(), end_span),
+        }))
+    }
+
+    fn parse_left_expression(&mut self) -> miette::Result<Expression, ParserError> {
+        let mut expr = self.parse_primary_expression()?;
+        loop {
+            if self
+                .peek()
+                .map_or(false, |(t, _)| *t == PaperToken::LeftParenthesis)
+            {
+                expr = self.finish_call_expression(expr)?;
+            } else if self
+                .peek()
+                .map_or(false, |(t, _)| *t == PaperToken::LeftBracket)
+            {
+                expr = self.finish_index_expression(expr)?;
+            } else {
+                break;
+            }
+        }
+        Ok(expr)
+    }
+
+    fn peek(&self) -> Option<&(PaperToken, SourceSpan)> {
+        self.tokens.get(self.current)
+    }
+
+    fn advance(&mut self) -> Option<&(PaperToken, SourceSpan)> {
+        if !self.is_at_end() {
+            self.current += 1;
+        }
+        self.tokens.get(self.current - 1)
+    }
+
+    fn is_at_end(&self) -> bool {
+        self.current >= self.tokens.len()
+    }
+
+    fn current_span(&self) -> SourceSpan {
+        if self.tokens.is_empty() {
+            SourceSpan::from((0, 0))
+        } else if self.is_at_end() {
+            self.tokens.last().unwrap().1
+        } else {
+            self.tokens[self.current].1
+        }
+    }
+}
+
+fn combine_spans(span1: SourceSpan, span2: SourceSpan) -> SourceSpan {
+    let start = span1.offset();
+    let end = span2.offset() + span2.len();
+    SourceSpan::from((start, end - start))
+}
+---
+
+
+--- FILE: ./src/compiler/function_calls/fc.rs ---
+use crate::{
+    Opcode, Value,
+    ast::{Expression, FunctionCallExpression, Identifier},
+    compiler::compile::{BuiltinFunction, Compiler, CompilerError},
+};
+
+impl<'a> Compiler<'a> {
+    pub fn function_call_expression_branch(
+        &mut self,
+        fce: FunctionCallExpression,
+    ) -> miette::Result<(), CompilerError> {
+        let span = fce.span;
+
+        // --- Built-in Function Handling (No Change) ---
+        if let Expression::Identifier(Identifier { ref name, .. }) = *fce.callee {
+            if let Some(builtin) = self.builtins.get(name.as_str()) {
+                match builtin {
+                    BuiltinFunction::Log => {
+                        for arg in &fce.arguments {
+                            self.compile_expression(arg.clone())?;
+                        }
+
+                        self.chunk.write_byte(Opcode::Log as u8, span);
+                        self.chunk.write_byte(fce.arguments.len() as u8, span);
+
+                        // --- THE FIX ---
+                        // Remove this workaround. The VM's Opcode::Log now handles pushing
+                        // the return value, making the implementation cleaner and more robust.
+                        // let null_idx = self.chunk.add_constant(Value::Null);
+                        // self.emit_constant(null_idx, span);
+
+                        return Ok(());
+                    }
+                    BuiltinFunction::TypeOf => {
+                        if fce.arguments.len() != 1 {
+                            return Err(CompilerError::InvalidArgumentCount {
+                                name: "type_of".into(),
+                                expected: 1,
+                                got: fce.arguments.len(),
+                                span,
+                                src: self.named_source.clone(),
+                            });
+                        }
+
+                        self.compile_expression(fce.arguments[0].clone())?;
+
+                        self.chunk.write_byte(Opcode::TypeOf as u8, span);
+                        return Ok(());
+                    }
+                }
+            }
+        }
+
+        // First, try to compile the callee expression.
+        let callee_compilation_result = self.compile_expression(*fce.callee.clone());
+
+        // Check if compiling the callee failed.
+        if let Err(e) = callee_compilation_result {
+            if let (CompilerError::UndefinedVariable { .. }, Expression::Identifier(ident)) =
+                (&e, &*fce.callee)
+            {
+                // If so, return our new, more specific error.
+                return Err(CompilerError::UndefinedFunction {
+                    name: ident.name.clone(),
+                    // Use the span of the identifier itself for a more precise error location
+                    span: ident.span,
+                    src: self.named_source.clone(),
+                });
+            }
+            // If the pattern doesn't match, propagate the original error.
+            return Err(e);
+        }
+
+        // If compiling the callee succeeded, proceed with compiling arguments and emitting bytecode.
+        let arg_count = fce.arguments.len();
+        for arg in fce.arguments {
+            self.compile_expression(arg)?;
+        }
+
+        self.chunk.write_byte(Opcode::Call as u8, span);
+        self.chunk.write_byte(arg_count as u8, span);
+        Ok(())
+    }
+}
+---
+
+
+--- FILE: ./src/compiler/function_calls/mod.rs ---
+pub mod fc;
+---
+
+
+--- FILE: ./src/compiler/compile.rs ---
+use crate::bytecode::{Chunk, Opcode, Value};
+use crate::heap::Heap;
+use crate::{ast::*, heap};
+use miette::{Diagnostic, NamedSource, SourceSpan};
+use std::collections::HashMap;
+use thiserror::Error;
+
+#[derive(Error, Debug, Diagnostic)]
+#[error("Compilation error")]
+#[diagnostic(code(paper::compiler::error))]
+pub enum CompilerError {
+    #[error("Variable '{name}' is already declared in this scope.")]
+    #[diagnostic(help("Variables cannot be redefined in the same scope. Shadowing is allowed."))]
+    VariableAlreadyDeclared {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("'{name}' is redefined here")]
+        span: SourceSpan,
+    },
+
+    #[error("No `main` function found.")]
+    #[diagnostic(help("Binaries must contain a `fn main()` to serve as the entry point"))]
+    MainFunctionNotFound {
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("`main` function not defined by the end of the file")]
+        span: SourceSpan,
+    },
+
+    #[error("Call to undefined function '{name}'")]
+    #[diagnostic(help("make sure function is defined or in scope"))]
+    UndefinedFunction {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("function is not in scope")]
+        span: SourceSpan,
+    },
+
+    #[error("Cannot assign to immutable variable '{name}'.")]
+    #[diagnostic(help("Declare the variable with `let mut` to make it mutable."))]
+    ImmutableVariable {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Attempted to assign to an immutable variable here")]
+        span: SourceSpan,
+    },
+
+    #[error("Cannot find value '{name}' in this scope.")]
+    UndefinedVariable {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("not in scope")]
+        span: SourceSpan,
+    },
+
+    #[error("`break` can only be used inside a loop.")]
+    BreakOutsideLoop {
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("This `break` is not inside a `loop` or `while` statement")]
+        span: SourceSpan,
+    },
+
+    #[error("Invalid argument count for function '{name}'.")]
+    #[diagnostic(help("Expected {expected} arguments, but got {got}."))]
+    InvalidArgumentCount {
+        name: String,
+        expected: usize,
+        got: usize,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("here")]
+        span: SourceSpan,
+    },
+
+    #[error("Unsupported function call '{name}'.")]
+    #[diagnostic(help("Only built-in functions are supported at the moment."))]
+    UnsupportedFunction {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("This function is not supported")]
+        span: SourceSpan,
+    },
+}
+
+/// Represents a variable in a local scope.
+#[derive(Clone, Debug)]
+pub struct Local {
+    /// The name of the variable.
+    name: String,
+    /// The scope depth at which the variable was declared.
+    depth: Option<usize>,
+    /// Is the variable mutable?
+    mutable: bool,
+}
+
+/// Describes where a symbol was found.
+#[derive(Clone, Copy, Debug)]
+pub enum SymbolLocation {
+    Global,
+    Local(usize), // The stack slot for the local variable.
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum BuiltinFunction {
+    Log,
+    TypeOf,
+}
+
+#[derive(Clone, Debug)]
+pub struct Global {
+    pub mutable: bool,
+}
+
+pub struct Compiler<'a> {
+    pub chunk: Chunk,
+    pub heap: Heap,
+    pub break_points: Vec<Vec<usize>>,
+    pub globals: HashMap<String, Global>,
+    pub locals: Vec<Local>,
+    pub scope_depth: usize,
+    pub source: &'a str,
+    pub file_name: &'a str,
+    pub last_span: SourceSpan,
+    pub named_source: NamedSource<String>,
+    pub builtins: HashMap<String, BuiltinFunction>,
+}
+
+impl<'a> Compiler<'a> {
+    pub fn new(source: &'a str, file_name: &'a str) -> Self {
+        let mut builtins = HashMap::new();
+        builtins.insert("log".to_string(), BuiltinFunction::Log);
+        builtins.insert("type_of".to_string(), BuiltinFunction::TypeOf);
+
+        // e// println! ("Compiler::new called. Initializing builtins: {builtins:?}");
+
+        Self {
+            chunk: Chunk::new(),
+            break_points: vec![],
+            globals: HashMap::new(),
+            heap: Heap::default(),
+            locals: Vec::new(),
+            scope_depth: 0,
+            source,
+            file_name,
+            last_span: (0, 0).into(),
+            named_source: NamedSource::new(file_name, source.to_string()),
+            builtins,
+        }
+    }
+
+    pub fn compile(
+        mut self,
+        program: Program,
+    ) -> miette::Result<(crate::bytecode::Function, Heap), CompilerError> {
+        // Pass 1: Compile all user-written statements as before.
+        for stmt in program.statements {
+            self.last_span = stmt.span();
+            self.compile_statement(stmt.clone())?;
+        }
+
+        // After compiling, perform a static check to ensure a 'main' function was declared.
+        if !self.globals.contains_key("main") {
+            return Err(CompilerError::MainFunctionNotFound {
+                src: self.named_source.clone(),
+                span: self.last_span, // Point to roughly the end of the file.
+            });
+        }
+
+        // --- NEW: Implicitly call main() at the end of the script ---
+
+        // 1. Get the 'main' function object from globals and push it onto the stack.
+        let main_name_obj = crate::heap::Object::String("main".to_string());
+        let obj_idx = self.heap.add_object(main_name_obj);
+        let name_idx = self.chunk.add_constant(Value::Object(obj_idx));
+        self.emit_byte_or_u16_opcode(
+            Opcode::GetGlobal,
+            Opcode::GetGlobal16,
+            name_idx,
+            self.last_span, // This instruction doesn't map to source, so use last span.
+        );
+
+        // 2. Emit the CALL instruction for a 0-arity function.
+        self.chunk.write_byte(Opcode::Call as u8, self.last_span);
+        self.chunk.write_byte(0 as u8, self.last_span); // 0 arguments
+
+        // After main() returns, its return value is on the stack. We pop it
+        // because the script itself doesn't use it.
+        self.chunk.write_byte(Opcode::Pop as u8, self.last_span);
+
+        // 3. Finally, add the return instruction to end the script's execution.
+        self.chunk.write_byte(Opcode::Return as u8, self.last_span);
+
+        let main_script = crate::bytecode::Function {
+            name: "<script>".to_string(), // The top-level execution context
+            arity: 0,
+            chunk: self.chunk,
+        };
+        Ok((main_script, self.heap))
+    }
+
+    fn add_local(
+        &mut self,
+        name: String,
+        span: SourceSpan,
+        mutable: bool,
+    ) -> miette::Result<(), CompilerError> {
+        if let Some(local) =
+            self.locals.iter().rev().find(|l| {
+                l.depth.is_some() && l.depth.unwrap() == self.scope_depth && l.name == name
+            })
+        {
+            return Err(CompilerError::VariableAlreadyDeclared {
+                name: local.name.clone(),
+                span,
+                src: self.named_source.clone(),
+            });
+        }
+
+        self.locals.push(Local {
+            name,
+            depth: Some(self.scope_depth), // Locals are initialized immediately
+            mutable,
+        });
+        Ok(())
+    }
+
+    fn compile_function_statement(
+        &mut self,
+        func: FunctionDeclarationStatement,
+    ) -> miette::Result<(), CompilerError> {
+        // --- Stage 1: Register the function in the parent compiler's scope ---
+        let name = func.name.name.clone();
+        if self.globals.contains_key(&name) {
+            return Err(CompilerError::VariableAlreadyDeclared {
+                name: name,
+                span: func.name.span,
+                src: self.named_source.clone(),
+            });
+        }
+        self.globals.insert(name, Global { mutable: false });
+
+        // --- Stage 2: Create a dedicated compiler instance FOR THE FUNCTION BODY ---
+        // This new compiler has its own local scope and bytecode chunk,
+        // but it MUST share the heap and other critical context with its parent.
+        let mut func_compiler = Compiler {
+            chunk: Chunk::new(), // A fresh chunk for the function's bytecode
+            // TEMPORARY: Clone the heap. 
+            // A better long-term solution is a mutable reference.
+            heap: self.heap.clone(),
+            break_points: vec![],          // Function has its own loop context
+            globals: self.globals.clone(), // It needs to see all globals
+            locals: Vec::new(),            // A fresh, empty list of locals for the new scope
+            scope_depth: 0,                // Its scope starts at 0, we will begin a new one.
+            source: self.source,
+            file_name: self.file_name,
+            last_span: func.span,
+            named_source: self.named_source.clone(),
+            builtins: self.builtins.clone(),
+        };
+
+        // --- Stage 3: Compile the function body using the new context ---
+        func_compiler.begin_scope();
+
+        // Add parameters as the first locals in the function's scope
+        for p in &func.parameters {
+            func_compiler.add_local(p.name.clone(), p.span, false)?;
+        }
+
+        // Compile the statements of the body
+        for stmt in &func.body {
+            func_compiler.compile_statement(stmt.clone())?;
+        }
+
+        // End the top-level scope for the function
+        func_compiler.end_scope(func.span);
+
+        // --- Stage 4: Finalize the function object ---
+
+        // Add an implicit 'return null' if the function doesn't end with one.
+        let null_const_idx = func_compiler.chunk.add_constant(Value::Null);
+        func_compiler.emit_constant(null_const_idx, func.span);
+        func_compiler
+            .chunk
+            .write_byte(Opcode::Return as u8, func.span);
+
+        // The heap from the function compiler might have new objects (e.g. strings).
+        // We must update the parent compiler's heap to reflect this.
+        self.heap = func_compiler.heap;
+
+        let compiled_fn = crate::bytecode::Function {
+            name: func.name.name.clone(),
+            arity: func.parameters.len(),
+            chunk: func_compiler.chunk,
+        };
+
+        // Create the heap object in the PARENT compiler
+        let function_obj = crate::heap::Object::Function(Box::new(compiled_fn));
+        let obj_idx = self.heap.add_object(function_obj);
+        let const_idx = self.chunk.add_constant(Value::Object(obj_idx));
+
+        // Emit the code to create the function object and define it as a global variable.
+        self.emit_constant(const_idx, func.name.span);
+        self.define_variable(&func.name, false);
+
+        Ok(())
+    }
+
+    fn begin_scope(&mut self) {
+        self.scope_depth += 1;
+    }
+
+    fn end_scope(&mut self, span: SourceSpan) {
+        self.scope_depth -= 1;
+        // Pop all local variables that are now out of scope.
+        while let Some(local) = self.locals.last() {
+            if local.depth.map_or(false, |d| d > self.scope_depth) {
+                self.chunk.write_byte(Opcode::Pop as u8, span);
+                self.locals.pop();
+            } else {
+                break; // Stop popping when we reach variables from an outer scope
+            }
+        }
+    }
+
+    /// Finds a symbol by searching scopes from the inside out.
+    pub fn resolve_symbol(&self, name: &str) -> Option<(SymbolLocation, bool)> {
+        // e// println! (
+        //     "Resolving symbol: {name}. Current globals: {globals:?}. Current locals: {locals:?}",
+        //     name = name,
+        //     globals = self.globals,
+        //     locals = self.locals
+        // );
+        // Returns (Location, is_mutable)
+        // Search locals first (backwards to find the innermost declaration).
+        if let Some((slot, local)) = self
+            .locals
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, l)| l.name == name)
+        {
+            // e// println! (
+            //     "Found local symbol: {name} at slot {slot}",
+            //     name = name,
+            //     slot = slot
+            // );
+            return Some((SymbolLocation::Local(slot), local.mutable));
+        }
+
+        // If not found in locals, check globals.
+        if let Some(global) = self.globals.get(name) {
+            return Some((SymbolLocation::Global, global.mutable));
+        }
+
+        None
+    }
+
+    fn compile_statement(&mut self, statement: Statement) -> miette::Result<(), CompilerError> {
+        self.last_span = statement.span();
+        match statement {
+            Statement::Function(func) => {
+                // Compile the function body and create a function object.
+                self.compile_function_statement(func)?;
+            }
+            Statement::Block(block_stmt) => {
+                self.begin_scope();
+                let span = block_stmt.span;
+                for s in block_stmt.statements {
+                    self.compile_statement(s)?;
+                }
+                self.end_scope(span);
+            }
+            Statement::Let(ls) => {
+                if self.scope_depth > 0 {
+                    self.add_local(ls.name.name.clone(), ls.name.span, ls.mutable)?;
+                } else if !self.globals.contains_key(&ls.name.name) {
+                    // It immediately updates its own state
+                    self.globals.insert(
+                        ls.name.name.clone(),
+                        Global {
+                            mutable: ls.mutable,
+                        },
+                    );
+                } else {
+                    return Err(CompilerError::VariableAlreadyDeclared {
+                        name: ls.name.name.clone(),
+                        span: ls.name.span,
+                        src: self.named_source.clone(),
+                    });
+                }
+
+                self.compile_expression(ls.value)?;
+                self.define_variable(&ls.name, ls.mutable);
+            }
+            // call the fn from "./statements/assignment.rs";
+            Statement::Assignment(assign) => self.assignment_statement(assign)?,
+            Statement::If(if_stmt) => {
+                let span = if_stmt.span;
+                self.compile_expression(if_stmt.condition)?;
+                let then_jump = self.emit_jump(Opcode::JumpIfFalse, span);
+
+                // Compile then branch in a new scope
+                self.begin_scope();
+                for s in if_stmt.then_branch {
+                    self.compile_statement(s)?;
+                }
+                self.end_scope(span);
+
+                let else_jump = if if_stmt.else_branch.is_some() {
+                    self.emit_jump(Opcode::Jump, span)
+                } else {
+                    0 // Placeholder, will not be used if no else branch
+                };
+
+                self.patch_jump(then_jump);
+
+                if let Some(else_branch) = if_stmt.else_branch {
+                    // Compile else branch in a new scope
+                    self.begin_scope();
+                    for s in else_branch {
+                        self.compile_statement(s)?;
+                    }
+                    self.end_scope(span);
+                    self.patch_jump(else_jump);
+                }
+            }
+            Statement::While(while_stmt) => {
+                let loop_start = self.chunk.code.len();
+                let span = while_stmt.span;
+                self.compile_expression(while_stmt.condition)?;
+                let exit_jump = self.emit_jump(Opcode::JumpIfFalse, span);
+
+                // Compile body in a new scope
+                self.begin_scope();
+                self.break_points.push(Vec::new());
+                for s in while_stmt.body {
+                    self.compile_statement(s)?;
+                }
+                self.end_scope(span);
+
+                self.chunk.write_byte(Opcode::Jump as u8, span);
+                self.chunk.write_u16(loop_start as u16, span); // Jump back to the condition
+
+                self.patch_jump(exit_jump);
+
+                if let Some(points) = self.break_points.pop() {
+                    for point in points {
+                        self.patch_jump(point);
+                    }
+                }
+            }
+            Statement::Loop(loop_stmt) => {
+                let loop_start = self.chunk.code.len();
+                let span = loop_stmt.span;
+
+                self.begin_scope();
+                self.break_points.push(Vec::new());
+                for s in loop_stmt.body {
+                    self.compile_statement(s)?;
+                }
+                self.end_scope(span);
+
+                self.chunk.write_byte(Opcode::Jump as u8, span);
+                self.chunk.write_u16(loop_start as u16, span); // Jump back to the beginning of the loop
+
+                if let Some(points) = self.break_points.pop() {
+                    for point in points {
+                        self.patch_jump(point);
+                    }
+                }
+            }
+
+            Statement::Expression(expr) => {
+                // get before moving
+                let span = expr.span();
+                self.compile_expression(expr)?;
+                // expression used as a statement has its value discarded
+                // pop it to keep the stack clean
+                self.chunk.write_byte(Opcode::Pop as u8, span);
+            }
+            Statement::Break(bs) => {
+                if self.break_points.is_empty() {
+                    return Err(CompilerError::BreakOutsideLoop {
+                        span: bs.span,
+                        src: self.named_source.clone(),
+                    });
+                }
+                let break_jump_location = self.emit_jump(Opcode::Jump, bs.span);
+                self.break_points
+                    .last_mut()
+                    .unwrap()
+                    .push(break_jump_location);
+            }
+            Statement::Return(ret) => {
+                let span = ret.span;
+                if let Some(v) = ret.value {
+                    // e// println! (
+                    //     "Before compiling return expression. Current locals: {locals:?}",
+                    //     locals = self.locals
+                    // );
+                    self.compile_expression(v)?;
+                    // e// println! (
+                    //     "After compiling return expression. Current locals: {locals:?}",
+                    //     locals = self.locals
+                    // );
+                } else {
+                    let null_idx = self.chunk.add_constant(Value::Null);
+                    self.emit_constant(null_idx, span);
+                }
+                self.chunk.write_byte(Opcode::Return as u8, span);
+            }
+        }
+        Ok(())
+    }
+
+    fn define_variable(&mut self, name: &Identifier, _mutable: bool) {
+        if self.scope_depth > 0 {
+            return;
+        }
+
+        // --- FIX ---
+        let name_obj = heap::Object::String(name.name.clone());
+        let obj_idx = self.heap.add_object(name_obj);
+        let idx = self.chunk.add_constant(Value::Object(obj_idx));
+        self.emit_byte_or_u16_opcode(Opcode::DefineGlobal, Opcode::DefineGlobal16, idx, name.span);
+    }
+
+    pub fn emit_get_op_for_location(
+        &mut self,
+        location: SymbolLocation,
+        name: &str,
+        span: SourceSpan,
+    ) {
+        match location {
+            SymbolLocation::Local(slot) => {
+                self.emit_byte_or_u16_opcode(Opcode::GetLocal, Opcode::GetLocal16, slot, span);
+            }
+            SymbolLocation::Global => {
+                let name_obj = crate::heap::Object::String(name.to_string());
+                let obj_idx = self.heap.add_object(name_obj);
+                let name_idx = self.chunk.add_constant(Value::Object(obj_idx));
+                self.emit_byte_or_u16_opcode(
+                    Opcode::GetGlobal,
+                    Opcode::GetGlobal16,
+                    name_idx,
+                    span,
+                );
+            }
+        }
+    }
+
+    pub fn emit_set_op_for_location(
+        &mut self,
+        location: SymbolLocation,
+        name: String,
+        span: SourceSpan,
+    ) {
+        match location {
+            SymbolLocation::Local(slot) => {
+                self.emit_byte_or_u16_opcode(Opcode::SetLocal, Opcode::SetLocal16, slot, span);
+            }
+            SymbolLocation::Global => {
+                // --- FIX ---
+                let name_obj = crate::heap::Object::String(name);
+                let obj_idx = self.heap.add_object(name_obj);
+                let name_idx = self.chunk.add_constant(Value::Object(obj_idx));
+                self.emit_byte_or_u16_opcode(
+                    Opcode::SetGlobal,
+                    Opcode::SetGlobal16,
+                    name_idx,
+                    span,
+                );
+            }
+        }
+    }
+
+    pub fn compile_expression(
+        &mut self,
+        expression: Expression,
+    ) -> miette::Result<(), CompilerError> {
+        let span = expression.span();
+        self.last_span = span;
+        match expression {
+            Expression::Index(index_expr) => {
+                // First, compile the expression being indexed (e.g., the array or string)
+                self.compile_expression(*index_expr.callee)?;
+                // Next, compile the index value itself
+                self.compile_expression(*index_expr.index)?;
+                // Finally, emit the opcode to perform the lookup
+                self.chunk.write_byte(Opcode::Index as u8, index_expr.span);
+            }
+            Expression::Identifier(id) => {
+                let (location, _) = self.resolve_symbol(&id.name).ok_or_else(|| {
+                    CompilerError::UndefinedVariable {
+                        name: id.name.clone(),
+                        span: id.span,
+                        src: self.named_source.clone(),
+                    }
+                })?;
+
+                self.emit_get_op_for_location(location, &id.name, id.span);
+            }
+            Expression::Unary(unary) => {
+                // First, compile the expression on the right.
+                // This leaves its value on the stack.
+                self.compile_expression(*unary.right)?;
+
+                // Then, emit the opcode that will operate on that value.
+                match unary.operator {
+                    UnaryOperator::Not => self.chunk.write_byte(Opcode::Not as u8, unary.span),
+                    UnaryOperator::Negate => {
+                        self.chunk.write_byte(Opcode::Negate as u8, unary.span)
+                    }
+                }
+            }
+            Expression::BoolLiteral(b) => {
+                let idx = self.chunk.add_constant(Value::Bool(b.value));
+                self.emit_constant(idx, b.span);
+            }
+
+            Expression::StringLiteral(s) => {
+                let string_obj = crate::heap::Object::String(s.value);
+                let obj_idx = self.heap.add_object(string_obj);
+                let idx = self.chunk.add_constant(Value::Object(obj_idx));
+                self.emit_constant(idx, s.span);
+            }
+            Expression::Grouped(g) => {
+                self.compile_expression(*g.expression)?;
+            }
+            Expression::Binary(b) => {
+                let op_span = b.span;
+                // e// println! (
+                //     "Compiling binary expression. Before left. Locals: {locals:?}",
+                //     locals = self.locals
+                // );
+                self.compile_expression(*b.left)?;
+                // e// println! (
+                //     "Compiling binary expression. Before right. Locals: {locals:?}",
+                //     locals = self.locals
+                // );
+                self.compile_expression(*b.right)?;
+                // e// println! (
+                //     "Compiling binary expression. After right. Locals: {locals:?}",
+                //     locals = self.locals
+                // );
+                match b.operator {
+                    BinaryOperator::Plus => self.chunk.write_byte(Opcode::Add as u8, op_span),
+                    BinaryOperator::EqEq => self.chunk.write_byte(Opcode::Equal as u8, op_span),
+                    BinaryOperator::BangEq => {
+                        self.chunk.write_byte(Opcode::NotEqual as u8, op_span)
+                    }
+                    BinaryOperator::Lt => self.chunk.write_byte(Opcode::Less as u8, op_span),
+                    BinaryOperator::Gt => self.chunk.write_byte(Opcode::Greater as u8, op_span),
+                    BinaryOperator::Geq => self.chunk.write_byte(Opcode::Geq as u8, op_span),
+                }
+            }
+            Expression::NumberLiteral(n) => {
+                let idx = self.chunk.add_constant(Value::Number(n.value));
+                self.emit_constant(idx, n.span);
+            }
+            Expression::FunctionCall(function_call_expression) => {
+                self.function_call_expression_branch(function_call_expression)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn emit_constant(&mut self, idx: usize, span: SourceSpan) {
+        self.emit_byte_or_u16_opcode(Opcode::Constant, Opcode::Constant16, idx, span);
+    }
+
+    fn emit_byte_or_u16_opcode(
+        &mut self,
+        opcode_byte: Opcode,
+        opcode_u16: Opcode,
+        value: usize,
+        span: SourceSpan,
+    ) {
+        if value > 255 {
+            self.chunk.write_byte(opcode_u16 as u8, span);
+            self.chunk.write_u16(value as u16, span);
+        } else {
+            self.chunk.write_byte(opcode_byte as u8, span);
+            self.chunk.write_byte(value as u8, span);
+        }
+    }
+
+    fn emit_jump(&mut self, opcode: Opcode, span: SourceSpan) -> usize {
+        self.chunk.write_byte(opcode as u8, span);
+        self.chunk.write_u16(0, span); // Placeholder for the jump offset
+        self.chunk.code.len() - 2 // Return the location of the placeholder
+    }
+
+    fn patch_jump(&mut self, jump_location: usize) {
+        let offset = self.chunk.code.len() - jump_location - 2; // -2 for the jump instruction itself
+        self.chunk.code[jump_location] = (offset >> 8) as u8;
+        self.chunk.code[jump_location + 1] = (offset & 0xFF) as u8;
+    }
+}
+---
+
+
+--- FILE: ./src/compiler/statements/mod.rs ---
+pub mod assignment;
+---
+
+
+--- FILE: ./src/compiler/statements/assignment.rs ---
+
+use crate::{
+    ast::{AssignmentOperator, AssignmentStatement},
+    compiler::compile::{Compiler, CompilerError},
+    Opcode,
+};
+
+impl<'a> Compiler<'a> {
+    pub fn assignment_statement(
+        &mut self,
+        assign: AssignmentStatement,
+    ) -> miette::Result<(), CompilerError> {
+        let (location, is_mutable) = self.resolve_symbol(&assign.name.name).ok_or_else(|| {
+            CompilerError::UndefinedVariable {
+                name: assign.name.name.clone(),
+                span: assign.name.span,
+                src: self.named_source.clone(),
+            }
+        })?;
+
+        if !is_mutable {
+            return Err(CompilerError::ImmutableVariable {
+                name: assign.name.name,
+                span: assign.name.span,
+                src: self.named_source.clone(),
+            });
+        }
+
+        match assign.operator {
+            AssignmentOperator::Assign => {
+                self.compile_expression(assign.value)?;
+            }
+            AssignmentOperator::PlusAssign => {
+                self.emit_get_op_for_location(location, &assign.name.name, assign.name.span);
+                self.compile_expression(assign.value)?;
+                self.chunk.write_byte(Opcode::Add as u8, assign.span);
+            }
+        }
+
+        self.emit_set_op_for_location(location, assign.name.name, assign.span);
+
+        // --- THE FIX ---
+        // A statement should not leave any net result on the stack.
+        // Pop the final value of the assignment.
+        self.chunk.write_byte(Opcode::Pop as u8, assign.span);
+        
+        Ok(())
+    }
+}
+---
+
+
+--- FILE: ./src/compiler/mod.rs ---
+pub mod statements;
+pub mod compile;
+pub mod function_calls;
+---
+
+
+--- FILE: ./src/heap.rs ---
+use crate::bytecode::Function;
+
+// The Heap now owns a single, unified list of all objects.
+#[derive(Debug, Default, Clone)]
+pub struct Heap {
+    pub objects: Vec<Object>,
+}
+
+// Represents any value that lives on the heap.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Object {
+    String(String),
+    Function(Box<Function>),
+}
+
+impl Heap {
+    pub fn add_object(&mut self, object: Object) -> usize {
+        self.objects.push(object);
+        self.objects.len() - 1
+    }
+}
+---
+
+
+--- FILE: ./src/lib.rs ---
+use logos::{Logos, SpannedIter};
+use miette::{Diagnostic, NamedSource, SourceSpan};
+use parking_lot::RwLock;
+use std::iter::Peekable;
+use std::sync::LazyLock;
+use thiserror::Error;
+
+mod ast;
+mod bytecode;
+mod parser;
+mod vm;
+mod compiler;
+mod heap;
+
+pub use crate::bytecode::{Chunk, Opcode, Value};
+pub use crate::compiler::compile::Compiler;
+use crate::parser::PaperToken;
+pub use crate::vm::VM;
+
+pub use crate::ast::Program;
+pub use crate::parser::{PaperParser, ParserError};
+
+// Placed SourceContext and the static here to be accessible across the crate
+pub struct SourceContext {
+    pub file_name: String,
+    pub source: String,
+}
+
+pub static SOURCE_CONTEXT: LazyLock<RwLock<Option<SourceContext>>> =
+    LazyLock::new(|| RwLock::new(None));
+
+#[derive(Error, Debug, Diagnostic)]
+#[error("Lexing error")]
+#[diagnostic(code(paper::lexer::error))]
+pub enum LexerError {
+    #[error("Invalid Token")]
+    #[diagnostic(help("The character(s) do not make up a token."))]
+    InvalidToken {
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Invalid token here")]
+        span: SourceSpan,
+    },
+}
+
+#[derive(Error, Debug, Diagnostic)]
+#[error("Indentation error")]
+#[diagnostic(code(paper::lexer::indentation_error))]
+pub enum IndentationError {
+    #[error("Inconsistent indentation")]
+    #[diagnostic(help("Ensure that each level of indentation is consistent."))]
+    InconsistentIndentation {
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("This line has an inconsistent indentation level")]
+        span: SourceSpan,
+    },
+}
+
+/// Processes the raw token stream to handle newlines and indentation.
+/// This function is responsible for inserting `Indent` and `Dedent` tokens.
+fn process_indentation(
+    lexer: Peekable<SpannedIter<PaperToken>>,
+    source: &str,
+    file_name: &str,
+) -> miette::Result<Vec<(PaperToken, SourceSpan)>, IndentationError> {
+    let mut processed_tokens = Vec::new();
+    let mut indent_stack: Vec<usize> = vec![0]; // Stack to keep track of indent levels
+    let mut tokens = lexer.peekable();
+
+    while let Some((token_result, span)) = tokens.next() {
+        if let Ok(PaperToken::Newline) = token_result {
+            // Consume all consecutive newlines to handle blank lines.
+            // The original `span` is kept to mark the position where indentation is decided.
+            while let Some((Ok(PaperToken::Newline), _)) = tokens.peek() {
+                tokens.next();
+            }
+
+            // If we've reached the end of the file, we're done with this loop iteration.
+            if tokens.peek().is_none() {
+                break;
+            }
+
+            // --- THE ROBUST FIX ---
+            // We get the character offset of the *next* token to appear in the stream.
+            let next_token_span = &tokens.peek().unwrap().1;
+            let offset = next_token_span.start;
+
+            // Using the source string and the token's offset, we find the beginning of its line.
+            // This is foolproof and does not rely on a separate, out-of-sync line counter.
+            let line_start_offset = source[..offset].rfind('\n').map_or(0, |i| i + 1);
+
+            // The indentation is the number of whitespace characters from the line start
+            // to the beginning of the next token.
+            let current_indent = source[line_start_offset..offset]
+                .chars()
+                .take_while(|&c| c.is_whitespace())
+                .count();
+
+            let last_indent = *indent_stack.last().unwrap();
+            
+            // We use the original newline's span for any new Indent/Dedent token,
+            // as this is the logical point where the block structure changes.
+            let new_span = (span.start, 1).into();
+
+            if current_indent > last_indent {
+                indent_stack.push(current_indent);
+                processed_tokens.push((PaperToken::Indent, new_span));
+            } else if current_indent < last_indent {
+                while current_indent < *indent_stack.last().unwrap() {
+                    indent_stack.pop();
+                    processed_tokens.push((PaperToken::Dedent, new_span));
+                }
+                if current_indent != *indent_stack.last().unwrap() {
+                    // This error now points precisely to the mis-indented whitespace
+                    let error_span = (line_start_offset, current_indent).into();
+                    return Err(IndentationError::InconsistentIndentation {
+                        src: NamedSource::new(file_name, source.to_string()),
+                        span: error_span,
+                    });
+                }
+            }
+            // If indent is the same, do nothing.
+        } else if let Ok(token) = token_result {
+            processed_tokens.push((token.clone(), span.into()));
+        } else {
+            // Handle lexer errors (e.g., invalid tokens)
+            // You can propagate the original LexerError here if needed
+        }
+    }
+
+    // At the end of the file, dedent all remaining blocks
+    let final_span = if let Some((_, s)) = processed_tokens.last() {
+        *s
+    } else {
+        (0, 0).into()
+    };
+    while indent_stack.len() > 1 {
+        indent_stack.pop();
+        processed_tokens.push((PaperToken::Dedent, final_span));
+    }
+
+    Ok(processed_tokens)
+}
+
+pub fn lex(input: &str, file_name: &str) -> miette::Result<Vec<(PaperToken, SourceSpan)>> {
+    let lexer = PaperToken::lexer(input).spanned().peekable();
+
+    // The process_indentation function now returns a Result, so we use `?`
+    let tokens = process_indentation(lexer, input, file_name)?;
+
+    // Filter out Newline tokens as the parser doesn't need them anymore
+    let final_tokens = tokens
+        .into_iter()
+        .filter(|(tok, _)| *tok != PaperToken::Newline)
+        .collect();
+
+    Ok(final_tokens)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+}
+---
+
+
+--- FILE: ./src/vm.rs ---
+use crate::SOURCE_CONTEXT;
+use crate::bytecode::{Function, Opcode, Value};
+use crate::heap::{Heap, Object};
+use miette::{NamedSource, SourceSpan};
+use num_traits::FromPrimitive;
+use std::collections::HashMap;
+use thiserror::Error;
+
+#[derive(Error, Debug, miette::Diagnostic)]
+#[error("Runtime Error")]
+pub enum RuntimeError {
+    #[error("Invalid instruction: {opcode:#04x}")]
+    InvalidOpcode {
+        opcode: u8,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("At this instruction")]
+        span: SourceSpan,
+    },
+
+    #[error("Type mismatch: {message}")]
+    #[diagnostic(help("Operation can't be performed on the given types."))]
+    TypeError {
+        message: String,
+        #[source_code]
+        src: NamedSource<String>,
+        // dynamic, read from `label` field.
+        #[label("{label}")]
+        span: SourceSpan,
+        // We add a field to hold our dynamic message.
+        label: String,
+    },
+
+    #[error("Undefined variable: '{name}'")]
+    UndefinedVariable {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Variable not found")]
+        span: SourceSpan,
+    },
+
+    #[error("{message}")]
+    GeneralError {
+        message: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Here")]
+        span: SourceSpan,
+    },
+}
+
+struct CallFrame {
+    function: Box<Function>,
+    ip: usize,
+    stack_start: usize,
+}
+
+pub struct VM {
+    frames: Vec<CallFrame>,
+    stack: Vec<Value>,
+    globals: HashMap<String, Value>,
+    heap: Heap,
+}
+
+impl VM {
+    fn is_falsey(&self, value: &Value) -> bool {
+        matches!(value, Value::Null | Value::Bool(false))
+    }
+
+    fn format_value(&self, value: &Value) -> String {
+        match value {
+            Value::Null => "null".to_string(),
+            Value::Bool(b) => b.to_string(),
+            Value::Number(n) => n.to_string(),
+            Value::Object(idx) => {
+                // This is the magic: it looks up the object in the heap
+                match &self.heap.objects[*idx] {
+                    Object::String(s) => s.clone(),
+                    Object::Function(f) => format!("<fn {}>", f.name),
+                }
+            }
+        }
+    }
+
+    pub fn new(main_function: Box<Function>, heap: Heap) -> Self {
+        // <-- CHANGE SIGNATURE
+        let mut vm_heap = heap;
+
+        // The main script function is the first object we manage.
+        let main_obj = Object::Function(main_function.clone());
+        let main_obj_idx = vm_heap.add_object(main_obj);
+
+        let mut stack = Vec::with_capacity(256);
+        stack.push(Value::Object(main_obj_idx)); // Push the reference to the function
+
+        let main_frame = CallFrame {
+            function: main_function,
+            ip: 0,
+            stack_start: 0,
+        };
+
+        let mut frames = Vec::with_capacity(64);
+        frames.push(main_frame);
+
+        Self {
+            frames,
+            stack,
+            globals: HashMap::new(),
+            heap: vm_heap,
+        }
+    }
+
+    fn error(&self, kind: RuntimeError) -> RuntimeError {
+        kind
+    }
+
+    fn get_context(&self) -> (NamedSource<String>, SourceSpan) {
+        let frame = self.frames.last().unwrap();
+        // The IP points to the *next* instruction, so get the span of the one we just executed.
+        let span = frame
+            .function
+            .chunk
+            .spans
+            .get(frame.ip - 1)
+            .cloned()
+            .unwrap_or_else(|| (0, 0).into());
+        let context = SOURCE_CONTEXT.read();
+        let src = if let Some(ctx) = context.as_ref() {
+            NamedSource::new(&ctx.file_name, ctx.source.clone())
+        } else {
+            NamedSource::new("unknown", "".to_string())
+        };
+        (src, span)
+    }
+
+    pub fn run(&mut self) -> Result<(), RuntimeError> {
+        loop {
+            let frame = self.frames.last_mut().unwrap();
+            let instruction = frame.function.chunk.code[frame.ip];
+            frame.ip += 1;
+
+            let opcode = Opcode::from_u8(instruction).ok_or_else(|| {
+                let (src, span) = self.get_context();
+                self.error(RuntimeError::InvalidOpcode {
+                    opcode: instruction,
+                    src,
+                    span,
+                })
+            })?;
+
+            match opcode {
+                Opcode::Call => {
+                    let arg_count = self.read_byte() as usize;
+                    let callee_pos = self.stack.len() - 1 - arg_count;
+                    let callee_val = self.stack[callee_pos]; // This is a Value
+
+                    let Value::Object(idx) = callee_val else {
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::TypeError {
+                            message: "Can only call functions.".into(),
+                            src,
+                            span,
+                            label: "Expected a function here".to_string(),
+                        }));
+                    };
+                    let callee_obj = self.heap.objects[idx].clone();
+                    let Object::Function(function) = callee_obj else {
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::TypeError {
+                            message: "Can only call functions.".into(),
+                            src,
+                            span,
+                            label: "Expected a function here".to_string(),
+                        }));
+                    };
+
+                    if function.arity != arg_count {
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::GeneralError {
+                            message: format!(
+                                "Expected {} arguments, but got {}",
+                                function.arity, arg_count
+                            ),
+                            src,
+                            span,
+                        }));
+                    }
+
+                    let new_frame = CallFrame {
+                        function,
+                        ip: 0,
+                        // The frame starts *after* the function object,
+                        // where the first argument is.
+                        stack_start: callee_pos + 1,
+                    };
+                    self.frames.push(new_frame);
+                }
+                Opcode::Pop => {
+                    self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow on Pop".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                }
+                Opcode::GetLocal => {
+                    let slot = self.read_byte() as usize;
+                    let frame = self.frames.last().unwrap();
+                    let val = self.stack[frame.stack_start + slot].clone();
+                    self.stack.push(val);
+                }
+                Opcode::GetLocal16 => {
+                    let slot = self.read_u16() as usize;
+                    let frame = self.frames.last().unwrap();
+                    let val = self.stack[frame.stack_start + slot].clone();
+                    self.stack.push(val);
+                }
+                Opcode::SetLocal => {
+                    let slot = self.read_byte() as usize;
+                    let frame = self.frames.last().unwrap();
+                    let val = self
+                        .stack
+                        .last()
+                        .ok_or_else(|| {
+                            let (src, span) = self.get_context();
+                            self.error(RuntimeError::GeneralError {
+                                message: "Stack underflow on SetLocal".into(),
+                                src,
+                                span,
+                            })
+                        })?
+                        .clone();
+                    self.stack[frame.stack_start + slot] = val;
+                }
+                Opcode::SetLocal16 => {
+                    let slot = self.read_u16() as usize;
+                    let frame = self.frames.last().unwrap();
+                    let val = self
+                        .stack
+                        .last()
+                        .ok_or_else(|| {
+                            let (src, span) = self.get_context();
+                            self.error(RuntimeError::GeneralError {
+                                message: "Stack underflow on SetLocal16".into(),
+                                src,
+                                span,
+                            })
+                        })?
+                        .clone();
+                    self.stack[frame.stack_start + slot] = val;
+                }
+                Opcode::Return => {
+                    let return_value = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow on return".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    let frame = self.frames.pop().unwrap();
+                    if self.frames.is_empty() {
+                        return Ok(());
+                    }
+                    // truncate the stack to the position of the function object,
+                    // removing it and its args.
+                    self.stack.truncate(frame.stack_start - 1);
+                    self.stack.push(return_value);
+                }
+                Opcode::Constant => {
+                    let idx = self.read_byte() as usize;
+                    let frame = self.frames.last().unwrap();
+                    let v = frame.function.chunk.constants[idx].clone();
+                    self.stack.push(v);
+                }
+                Opcode::Constant16 => {
+                    let idx = self.read_u16() as usize;
+                    let frame = self.frames.last().unwrap();
+                    let v = frame.function.chunk.constants[idx].clone();
+                    self.stack.push(v);
+                }
+                Opcode::DefineGlobal => {
+                    let idx = self.read_byte() as usize;
+                    let name = match self.read_constant(idx) {
+                        Value::Object(idx) => {
+                            if let Object::String(s) = &self.heap.objects[*idx] {
+                                s.clone()
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Expected string as global name".into(),
+                                    src,
+                                    span,
+                                    label: "Expected a string here".to_string(),
+                                }));
+                            }
+                        }
+                        _ => {
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Expected string as global name".into(),
+                                src,
+                                span,
+                                label: "Expected a string here".to_string(),
+                            }));
+                        }
+                    };
+                    let val = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow for define".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    self.globals.insert(name, val);
+                }
+                Opcode::DefineGlobal16 => {
+                    let idx = self.read_u16() as usize;
+                    let name = match self.read_constant(idx) {
+                        Value::Object(idx) => {
+                            if let Object::String(s) = &self.heap.objects[*idx] {
+                                s.clone()
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Expected string as global name".into(),
+                                    src,
+                                    span,
+                                    label: "Expected a string here".to_string(),
+                                }));
+                            }
+                        }
+                        _ => {
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Expected string as global name".into(),
+                                src,
+                                span,
+                                label: "Expected a string here".to_string(),
+                            }));
+                        }
+                    };
+                    let val = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow for define".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    self.globals.insert(name, val);
+                }
+                Opcode::SetGlobal => {
+                    let idx = self.read_byte() as usize;
+                    let name = match self.read_constant(idx) {
+                        Value::Object(idx) => {
+                            if let Object::String(s) = &self.heap.objects[*idx] {
+                                s.clone()
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Expected string as global name".into(),
+                                    src,
+                                    span,
+                                    label: "Expected a string here".to_string(),
+                                }));
+                            }
+                        }
+                        _ => {
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Expected string as global name".into(),
+                                src,
+                                span,
+                                label: "Expected a string here".to_string(),
+                            }));
+                        }
+                    };
+                    // --- FIX: Use .last().cloned() to PEEK instead of POP ---
+                    let val = self.stack.last().cloned().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow for set".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    if self.globals.insert(name.clone(), val).is_none() {
+                        self.globals.remove(&name);
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::UndefinedVariable {
+                            name,
+                            src,
+                            span,
+                        }));
+                    }
+                }
+                Opcode::SetGlobal16 => {
+                    let idx = self.read_u16() as usize;
+                    let name = match self.read_constant(idx) {
+                        Value::Object(idx) => {
+                            if let Object::String(s) = &self.heap.objects[*idx] {
+                                s.clone()
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Expected string as global name".into(),
+                                    src,
+                                    span,
+                                    label: "Expected a string here".to_string(),
+                                }));
+                            }
+                        }
+                        _ => {
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Expected string as global name".into(),
+                                src,
+                                span,
+                                label: "Expected a string here".to_string(),
+                            }));
+                        }
+                    };
+                    // --- FIX: Use .last().cloned() to PEEK instead of POP ---
+                    let val = self.stack.last().cloned().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow for set".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    if self.globals.insert(name.clone(), val).is_none() {
+                        self.globals.remove(&name);
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::UndefinedVariable {
+                            name,
+                            src,
+                            span,
+                        }));
+                    }
+                }
+                Opcode::GetGlobal => {
+                    let idx = self.read_byte() as usize;
+                    let name = match self.read_constant(idx) {
+                        Value::Object(idx) => {
+                            if let Object::String(s) = &self.heap.objects[*idx] {
+                                s.clone()
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Expected string as global name".into(),
+                                    src,
+                                    span,
+                                    label: "Expected a string here".to_string(),
+                                }));
+                            }
+                        }
+                        _ => {
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Expected string as global name".into(),
+                                src,
+                                span,
+                                label: "Expected a string here".to_string(),
+                            }));
+                        }
+                    };
+                    let val = self.globals.get(&name).cloned().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::UndefinedVariable {
+                            name: name.clone(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    self.stack.push(val);
+                }
+                Opcode::GetGlobal16 => {
+                    let idx = self.read_u16() as usize;
+                    let name = match self.read_constant(idx) {
+                        Value::Object(idx) => {
+                            if let Object::String(s) = &self.heap.objects[*idx] {
+                                s.clone()
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Expected string as global name".into(),
+                                    src,
+                                    span,
+                                    label: "Expected a string here".to_string(),
+                                }));
+                            }
+                        }
+                        _ => {
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Expected string as global name".into(),
+                                src,
+                                span,
+                                label: "Expected a string here".to_string(),
+                            }));
+                        }
+                    };
+                    let val = self.globals.get(&name).cloned().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::UndefinedVariable {
+                            name: name.clone(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    self.stack.push(val);
+                }
+
+                Opcode::Add => {
+                    let b = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    let a = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    match (a, b) {
+                        (Value::Number(a_n), Value::Number(b_n)) => {
+                            self.stack.push(Value::Number(a_n + b_n))
+                        }
+                        (Value::Object(a_idx), Value::Object(b_idx)) => {
+                            if let (Object::String(a_s), Object::String(b_s)) =
+                                (&self.heap.objects[a_idx], &self.heap.objects[b_idx])
+                            {
+                                let mut r = a_s.clone();
+                                r.push_str(b_s);
+                                let new_obj = Object::String(r);
+                                let new_obj_idx = self.heap.add_object(new_obj);
+                                self.stack.push(Value::Object(new_obj_idx));
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Cannot apply '+' operator to these types".into(),
+                                    src,
+                                    span,
+                                    label: "Expected two strings here".to_string(),
+                                }));
+                            }
+                        }
+                        (l, r) => {
+                            let (src, span) = self.get_context();
+                            let message = format!(
+                                "Cannot apply '+' operator to '{}' & '{}'",
+                                l.type_name(),
+                                r.type_name()
+                            );
+
+                            let label = format!(
+                                "Cannot add a '{}' to a '{}'",
+                                r.type_name(),
+                                l.type_name()
+                            );
+
+                            return Err(self.error(RuntimeError::TypeError {
+                                message,
+                                src,
+                                span,
+                                label,
+                            }));
+                        }
+                    }
+                }
+                Opcode::Index => {
+                    let index_val = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow for index value".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    let callee = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow for index callee".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+
+                    match (callee, index_val) {
+                        (Value::Object(s_idx), Value::Number(n)) => {
+                            if let Object::String(s) = &self.heap.objects[s_idx] {
+                                let idx = n as usize;
+                                if let Some(c) = s.chars().nth(idx) {
+                                    let new_obj = Object::String(c.to_string());
+                                    let new_obj_idx = self.heap.add_object(new_obj);
+                                    self.stack.push(Value::Object(new_obj_idx));
+                                } else {
+                                    let (src, span) = self.get_context();
+                                    return Err(self.error(RuntimeError::GeneralError {
+                                        message: format!("Index {idx} out of bounds for string"),
+                                        src,
+                                        span,
+                                    }));
+                                }
+                            } else {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::TypeError {
+                                    message: "Can only index strings with numbers for now.".into(),
+                                    src,
+                                    span,
+                                    label: "This type cannot be indexed".to_string(),
+                                }));
+                            }
+                        }
+                        _ => {
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Can only index strings with numbers for now.".into(),
+                                src,
+                                span,
+                                label: "This type cannot be indexed".to_string(),
+                            }));
+                        }
+                    }
+                }
+                Opcode::Subtract => self.binary_op(|a, b| a - b)?,
+                Opcode::Multiply => self.binary_op(|a, b| a * b)?,
+                Opcode::Divide => self.binary_op(|a, b| a / b)?,
+                Opcode::Negate => {
+                    let v = self.pop_number()?;
+                    self.stack.push(Value::Number(-v));
+                }
+                Opcode::Log => {
+                    let arg_count = self.read_byte() as usize;
+                    let arg_start_index = self.stack.len() - arg_count;
+
+                    let mut output_parts = Vec::with_capacity(arg_count);
+                    for i in 0..arg_count {
+                        let value_str = self.format_value(&self.stack[arg_start_index + i]);
+                        output_parts.push(value_str);
+                    }
+
+                    println!("{}", output_parts.join(" "));
+                    // Pop the arguments off the stack
+                    self.stack.truncate(arg_start_index);
+                    self.stack.push(Value::Null);
+                }
+                Opcode::Jump => {
+                    let addr = self.read_u16() as usize;
+                    self.frames.last_mut().unwrap().ip = addr;
+                }
+                Opcode::JumpIfFalse => {
+                    let addr = self.read_u16() as usize;
+                    let cond = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow for JumpIfFalse".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+
+                    let is_false = self.is_falsey(&cond);
+
+                    if is_false {
+                        self.frames.last_mut().unwrap().ip = addr;
+                    }
+                }
+                Opcode::Equal => {
+                    let b = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    let a = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    self.stack.push(Value::Bool(a == b));
+                }
+                Opcode::NotEqual => {
+                    let b = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    let a = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    self.stack.push(Value::Bool(a != b));
+                }
+                Opcode::Not => {
+                    let value = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow on Not".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    let is_falsey = self.is_falsey(&value);
+                    self.stack.push(Value::Bool(is_falsey));
+                }
+                Opcode::Less => {
+                    let b = self.pop_number()?;
+                    let a = self.pop_number()?;
+                    self.stack.push(Value::Bool(a < b));
+                }
+                Opcode::Greater => {
+                    let b = self.pop_number()?;
+                    let a = self.pop_number()?;
+                    self.stack.push(Value::Bool(a > b));
+                }
+                Opcode::Geq => {
+                    let b = self.pop_number()?;
+                    let a = self.pop_number()?;
+                    self.stack.push(Value::Bool(a >= b));
+                }
+                Opcode::TypeOf => {
+                    let value = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow on TypeOf".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    let type_name = value.type_name();
+                    let new_obj = Object::String(type_name.to_string());
+                    let new_obj_idx = self.heap.add_object(new_obj);
+                    self.stack.push(Value::Object(new_obj_idx));
+                }
+            }
+        }
+    }
+
+    fn read_u16(&mut self) -> u16 {
+        let frame = self.frames.last_mut().unwrap();
+        let hi = frame.function.chunk.code[frame.ip] as u16;
+        frame.ip += 1;
+        let lo = frame.function.chunk.code[frame.ip] as u16;
+        frame.ip += 1;
+        (hi << 8) | lo
+    }
+
+    fn read_byte(&mut self) -> u8 {
+        let frame = self.frames.last_mut().unwrap();
+        let b = frame.function.chunk.code[frame.ip];
+        frame.ip += 1;
+        b
+    }
+
+    fn read_constant(&self, const_idx: usize) -> &Value {
+        let frame = self.frames.last().unwrap();
+        &frame.function.chunk.constants[const_idx]
+    }
+
+    fn pop_number(&mut self) -> Result<f64, RuntimeError> {
+        match self.stack.pop() {
+            Some(Value::Number(n)) => Ok(n),
+            _ => {
+                let (src, span) = self.get_context();
+                Err(self.error(RuntimeError::TypeError {
+                    message: "Expected a number on the stack".into(),
+                    src,
+                    span,
+                    label: "Expected a number here".to_string(),
+                }))
+            }
+        }
+    }
+
+    fn binary_op<F>(&mut self, op: F) -> Result<(), RuntimeError>
+    where
+        F: Fn(f64, f64) -> f64,
+    {
+        let b = self.pop_number()?;
+        let a = self.pop_number()?;
+        self.stack.push(Value::Number(op(a, b)));
+        Ok(())
+    }
+}
+
+---
+
+
+--- FILE: ./src/main.rs ---
+use clap::Parser;
+use miette::GraphicalTheme;
+use paperc::{lex, Compiler, PaperParser, SourceContext, VM, SOURCE_CONTEXT}; // Updated imports
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Parser, Debug)]
+#[command(author, version, about, long_about = None)]
+struct PaperCompilerArgs {
+    /// Path to the .ppr file to lex
+    #[arg(short, long, default_value = "main.p")]
+    file: PathBuf,
+}
+
+fn main() -> miette::Result<()> {
+    miette::set_hook(Box::new(|_| {
+        Box::new(
+            miette::MietteHandlerOpts::new()
+                .graphical_theme(GraphicalTheme::default())
+                .build(),
+        )
+    }))?;
+    let args = PaperCompilerArgs::parse();
+    let file_name = args.file.to_string_lossy();
+
+    let input = fs::read_to_string(&args.file).map_err(|e| {
+        miette::miette!(
+            "Failed to read file {}: {}",
+            args.file.display(),
+            e.to_string()
+        )
+    })?;
+
+    // Set the global source context for miette error reporting
+    *SOURCE_CONTEXT.write() = Some(SourceContext {
+        file_name: file_name.to_string(),
+        source: input.clone(),
+    });
+
+    let file_name_str = file_name.to_string();
+    let tokens = lex(&input, &file_name_str)?;
+    let mut parser = PaperParser::new(&tokens);
+    let program = parser.parse_program()?;
+    //// e// println! ("Main: Program before compilation: {program:?}", program = program);
+
+    let compiler = Compiler::new(&input, &file_name_str);
+    let (function, heap) = compiler.compile(program)?;
+
+    let mut vm = VM::new(function.into(), heap);
+    vm.run()?; 
+
+    Ok(())
+}
+---
+
+
+--- FILE: ./ideas.p ---
+use core::ffi::bindings::image;
+use core::path;
+
+fn compress_imgs(paths: [path; 5]): res<null>
+	task compress = async |p: path|: 
+		// .. pretend compress n return
+		let img = image::image_reader::open(p)?;	
+		-> img;
+
+	let handles = 
+		for path in paths:
+			// runs async task in bg 
+			compress(path).detach();
+
+	// .. do more work
+	
+	// ensure 
+	handles.join()?;
+	// then return
+	->;
+
+---
+
+
+--- FILE: ./run.sh ---
+RUSTFLAGS="-Awarnings" cargo build --release; ./target/release/paperc -f main.p
+---
+
+
+--- FILE: ./Cargo.toml ---
+[package]
+name = "paperc"
+version = "0.0.1"
+edition = "2024"
+description = "the paper compiler"
+
+[dependencies]
+logos = "0.15.1"
+miette = { version = "7.6.0", features = ["fancy"] }
+thiserror = "1.0"
+clap = { version = "4.0", features = ["derive"] }
+num-derive = "0.4.2"
+num-traits = "0.2.19"
+derive_more = { version = "2.0.1", features = ["display"] }
+parking_lot = { version = "0.12.4", features = ["send_guard"] }
+# compact_str = { version = "0.9.0", features = ["rkyv"] }
+---
+
+

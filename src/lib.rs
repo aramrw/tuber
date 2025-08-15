@@ -66,32 +66,41 @@ fn process_indentation(
 ) -> miette::Result<Vec<(PaperToken, SourceSpan)>, IndentationError> {
     let mut processed_tokens = Vec::new();
     let mut indent_stack: Vec<usize> = vec![0]; // Stack to keep track of indent levels
-    let source_lines: Vec<&str> = source.lines().collect();
-    let mut line_num = 0;
-
     let mut tokens = lexer.peekable();
 
     while let Some((token_result, span)) = tokens.next() {
         if let Ok(PaperToken::Newline) = token_result {
-            // Look at the next line to determine indent/dedent
-            line_num += 1;
+            // Consume all consecutive newlines to handle blank lines.
+            // The original `span` is kept to mark the position where indentation is decided.
             while let Some((Ok(PaperToken::Newline), _)) = tokens.peek() {
-                // Consume consecutive blank lines
                 tokens.next();
-                line_num += 1;
             }
 
+            // If we've reached the end of the file, we're done with this loop iteration.
             if tokens.peek().is_none() {
-                // End of file
                 break;
             }
 
-            let next_line = source_lines.get(line_num).unwrap_or(&"");
-            let current_indent = next_line.chars().take_while(|&c| c == ' ').count();
-            let last_indent = *indent_stack.last().unwrap();
+            // --- THE ROBUST FIX ---
+            // We get the character offset of the *next* token to appear in the stream.
+            let next_token_span = &tokens.peek().unwrap().1;
+            let offset = next_token_span.start;
 
-            // *** THIS IS THE FIX ***
-            // `span` from `logos` is a Range, so we use `.start` to get the offset.
+            // Using the source string and the token's offset, we find the beginning of its line.
+            // This is foolproof and does not rely on a separate, out-of-sync line counter.
+            let line_start_offset = source[..offset].rfind('\n').map_or(0, |i| i + 1);
+
+            // The indentation is the number of whitespace characters from the line start
+            // to the beginning of the next token.
+            let current_indent = source[line_start_offset..offset]
+                .chars()
+                .take_while(|&c| c.is_whitespace())
+                .count();
+
+            let last_indent = *indent_stack.last().unwrap();
+            
+            // We use the original newline's span for any new Indent/Dedent token,
+            // as this is the logical point where the block structure changes.
             let new_span = (span.start, 1).into();
 
             if current_indent > last_indent {
@@ -103,9 +112,11 @@ fn process_indentation(
                     processed_tokens.push((PaperToken::Dedent, new_span));
                 }
                 if current_indent != *indent_stack.last().unwrap() {
+                    // This error now points precisely to the mis-indented whitespace
+                    let error_span = (line_start_offset, current_indent).into();
                     return Err(IndentationError::InconsistentIndentation {
                         src: NamedSource::new(file_name, source.to_string()),
-                        span: new_span,
+                        span: error_span,
                     });
                 }
             }
