@@ -1,4 +1,3 @@
 fn main():
-	log("hello world");
-
-main();
+	let x = 0;	
+	log("{}", x);

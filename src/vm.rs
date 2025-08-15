@@ -646,21 +646,15 @@ impl VM {
                     let arg_count = self.read_byte() as usize;
                     let arg_start_index = self.stack.len() - arg_count;
 
-                    let mut output_parts = Vec::new();
+                    let mut output_parts = Vec::with_capacity(arg_count);
                     for i in 0..arg_count {
-                        // Use our helper to format each argument, no matter what type it is
                         let value_str = self.format_value(&self.stack[arg_start_index + i]);
                         output_parts.push(value_str);
                     }
 
                     println!("{}", output_parts.join(" "));
-
                     // Pop the arguments off the stack
                     self.stack.truncate(arg_start_index);
-
-                    // --- THE FIX ---
-                    // An expression opcode should push its result onto the stack.
-                    // Here, log() evaluates to null.
                     self.stack.push(Value::Null);
                 }
                 Opcode::Jump => {

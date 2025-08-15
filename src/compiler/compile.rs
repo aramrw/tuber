@@ -19,6 +19,15 @@ pub enum CompilerError {
         span: SourceSpan,
     },
 
+    #[error("No `main` function found.")]
+    #[diagnostic(help("Binaries must contain a `fn main()` to serve as the entry point"))]
+    MainFunctionNotFound {
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("`main` function not defined by the end of the file")]
+        span: SourceSpan,
+    },
+
     #[error("Call to undefined function '{name}'")]
     #[diagnostic(help("make sure function is defined or in scope"))]
     UndefinedFunction {
@@ -149,13 +158,46 @@ impl<'a> Compiler<'a> {
         mut self,
         program: Program,
     ) -> miette::Result<(crate::bytecode::Function, Heap), CompilerError> {
+        // Pass 1: Compile all user-written statements as before.
         for stmt in program.statements {
             self.last_span = stmt.span();
             self.compile_statement(stmt.clone())?;
         }
+
+        // After compiling, perform a static check to ensure a 'main' function was declared.
+        if !self.globals.contains_key("main") {
+            return Err(CompilerError::MainFunctionNotFound {
+                src: self.named_source.clone(),
+                span: self.last_span, // Point to roughly the end of the file.
+            });
+        }
+
+        // --- NEW: Implicitly call main() at the end of the script ---
+
+        // 1. Get the 'main' function object from globals and push it onto the stack.
+        let main_name_obj = crate::heap::Object::String("main".to_string());
+        let obj_idx = self.heap.add_object(main_name_obj);
+        let name_idx = self.chunk.add_constant(Value::Object(obj_idx));
+        self.emit_byte_or_u16_opcode(
+            Opcode::GetGlobal,
+            Opcode::GetGlobal16,
+            name_idx,
+            self.last_span, // This instruction doesn't map to source, so use last span.
+        );
+
+        // 2. Emit the CALL instruction for a 0-arity function.
+        self.chunk.write_byte(Opcode::Call as u8, self.last_span);
+        self.chunk.write_byte(0 as u8, self.last_span); // 0 arguments
+
+        // After main() returns, its return value is on the stack. We pop it
+        // because the script itself doesn't use it.
+        self.chunk.write_byte(Opcode::Pop as u8, self.last_span);
+
+        // 3. Finally, add the return instruction to end the script's execution.
         self.chunk.write_byte(Opcode::Return as u8, self.last_span);
+
         let main_script = crate::bytecode::Function {
-            name: "<module>".to_string(), // Changed name to reflect top-level compilation
+            name: "<script>".to_string(), // The top-level execution context
             arity: 0,
             chunk: self.chunk,
         };

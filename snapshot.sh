@@ -19,7 +19,6 @@ find . -path ./target -prune -o -type f \( \
   -name "*.toml" -o \
   -name "*.p" -o \
   -name "*.sh" -o \
-  -name "README.md" -o \
   -name "main.p" \
 \) -print0 | while IFS= read -r -d $'\0' file; do
   # Print a clear, machine-readable header for each file
