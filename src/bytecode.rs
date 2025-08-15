@@ -45,32 +45,32 @@ pub struct Function {
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Display)]
-pub enum PrimitiveValue {
+#[derive(Debug, Clone, Copy, PartialEq, Display)]
+pub enum Value {
     Null,
     Bool(bool),
     Number(f64),
-    String(String),
-    #[display("<fn {name}>", name = "_0.name")]
-    Function(Box<Function>),
+    Object(usize),
 }
 
-impl PrimitiveValue {
+impl Value {
     pub fn type_name(&self) -> &'static str {
         match self {
-            PrimitiveValue::Null => "<null>",
-            PrimitiveValue::Bool(_) => "bool",
-            PrimitiveValue::Number(_) => "number",
-            PrimitiveValue::String(_) => "string",
-            PrimitiveValue::Function(_) => "fn",
+            Self::Null => "<null>",
+            Self::Bool(_) => "bool",
+            Self::Number(_) => "number",
+            Self::Object(_) => "obj",
         }
+    }
+    pub fn is_object(&self) -> bool {
+        matches!(self, Self::Object(_))
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chunk {
     pub code: Vec<u8>,
-    pub constants: Vec<PrimitiveValue>,
+    pub constants: Vec<Value>,
     pub spans: Vec<SourceSpan>,
 }
 
@@ -88,7 +88,7 @@ impl Chunk {
         self.spans.push(span);
     }
 
-    pub fn add_constant(&mut self, value: PrimitiveValue) -> usize {
+    pub fn add_constant(&mut self, value: Value) -> usize {
         self.constants.push(value);
         self.constants.len() - 1
     }

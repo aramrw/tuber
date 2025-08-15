@@ -1,21 +1,10 @@
 use crate::SOURCE_CONTEXT;
-use crate::bytecode::{Function, Opcode, PrimitiveValue};
+use crate::bytecode::{Function, Opcode, Value};
+use crate::heap::{Heap, Object};
 use miette::{NamedSource, SourceSpan};
 use num_traits::FromPrimitive;
 use std::collections::HashMap;
 use thiserror::Error;
-
-struct CallFrame {
-    function: Box<Function>,
-    ip: usize,
-    stack_start: usize,
-}
-
-pub struct VM {
-    frames: Vec<CallFrame>,
-    stack: Vec<PrimitiveValue>,
-    globals: HashMap<String, PrimitiveValue>,
-}
 
 #[derive(Error, Debug, miette::Diagnostic)]
 #[error("Runtime Error")]
@@ -61,17 +50,37 @@ pub enum RuntimeError {
     },
 }
 
+struct CallFrame {
+    function: Box<Function>,
+    ip: usize,
+    stack_start: usize,
+}
+
+pub struct VM {
+    frames: Vec<CallFrame>,
+    stack: Vec<Value>,
+    globals: HashMap<String, Value>,
+    heap: Heap,
+}
+
 impl VM {
-    fn is_falsey(&self, value: &PrimitiveValue) -> bool {
-        matches!(value, PrimitiveValue::Null | PrimitiveValue::Bool(false))
+    fn is_falsey(&self, value: &Value) -> bool {
+        matches!(value, Value::Null | Value::Bool(false))
     }
 
-    pub fn new(function: Box<Function>) -> Self {
+    pub fn new(main_function: Box<Function>, heap: Heap) -> Self {
+        // <-- CHANGE SIGNATURE
+        let mut vm_heap = heap;
+
+        // The main script function is the first object we manage.
+        let main_obj = Object::Function(main_function.clone());
+        let main_obj_idx = vm_heap.add_object(main_obj);
+
         let mut stack = Vec::with_capacity(256);
-        stack.push(PrimitiveValue::Function(function.clone()));
+        stack.push(Value::Object(main_obj_idx)); // Push the reference to the function
 
         let main_frame = CallFrame {
-            function,
+            function: main_function,
             ip: 0,
             stack_start: 0,
         };
@@ -83,6 +92,7 @@ impl VM {
             frames,
             stack,
             globals: HashMap::new(),
+            heap: vm_heap,
         }
     }
 
@@ -128,28 +138,9 @@ impl VM {
                 Opcode::Call => {
                     let arg_count = self.read_byte() as usize;
                     let callee_pos = self.stack.len() - 1 - arg_count;
-                    let callee = self.stack[callee_pos].clone();
-                    if let PrimitiveValue::Function(function) = callee {
-                        if function.arity != arg_count {
-                            let (src, span) = self.get_context();
-                            return Err(self.error(RuntimeError::GeneralError {
-                                message: format!(
-                                    "Expected {} arguments, but got {}",
-                                    function.arity, arg_count
-                                ),
-                                src,
-                                span,
-                            }));
-                        }
-                        let new_frame = CallFrame {
-                            function,
-                            ip: 0,
-                            // The frame starts *after* the function object,
-                            // where the first argument is.
-                            stack_start: callee_pos + 1,
-                        };
-                        self.frames.push(new_frame);
-                    } else {
+                    let callee_val = self.stack[callee_pos]; // This is a Value
+
+                    let Value::Object(idx) = callee_val else {
                         let (src, span) = self.get_context();
                         return Err(self.error(RuntimeError::TypeError {
                             message: "Can only call functions.".into(),
@@ -157,7 +148,38 @@ impl VM {
                             span,
                             label: "Expected a function here".to_string(),
                         }));
+                    };
+                    let callee_obj = self.heap.objects[idx].clone();
+                    let Object::Function(function) = callee_obj else {
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::TypeError {
+                            message: "Can only call functions.".into(),
+                            src,
+                            span,
+                            label: "Expected a function here".to_string(),
+                        }));
+                    };
+
+                    if function.arity != arg_count {
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::GeneralError {
+                            message: format!(
+                                "Expected {} arguments, but got {}",
+                                function.arity, arg_count
+                            ),
+                            src,
+                            span,
+                        }));
                     }
+
+                    let new_frame = CallFrame {
+                        function,
+                        ip: 0,
+                        // The frame starts *after* the function object,
+                        // where the first argument is.
+                        stack_start: callee_pos + 1,
+                    };
+                    self.frames.push(new_frame);
                 }
                 Opcode::Pop => {
                     self.stack.pop().ok_or_else(|| {
@@ -248,7 +270,7 @@ impl VM {
                 Opcode::DefineGlobal => {
                     let idx = self.read_byte() as usize;
                     let name = match self.read_constant(idx) {
-                        PrimitiveValue::String(s) => s.clone(),
+                        Value::String(s) => s.clone(),
                         _ => {
                             let (src, span) = self.get_context();
                             return Err(self.error(RuntimeError::TypeError {
@@ -272,7 +294,7 @@ impl VM {
                 Opcode::DefineGlobal16 => {
                     let idx = self.read_u16() as usize;
                     let name = match self.read_constant(idx) {
-                        PrimitiveValue::String(s) => s.clone(),
+                        Value::String(s) => s.clone(),
                         _ => {
                             let (src, span) = self.get_context();
                             return Err(self.error(RuntimeError::TypeError {
@@ -296,7 +318,7 @@ impl VM {
                 Opcode::SetGlobal => {
                     let idx = self.read_byte() as usize;
                     let name = match self.read_constant(idx) {
-                        PrimitiveValue::String(s) => s.clone(),
+                        Value::String(s) => s.clone(),
                         _ => {
                             let (src, span) = self.get_context();
                             return Err(self.error(RuntimeError::TypeError {
@@ -329,7 +351,7 @@ impl VM {
                 Opcode::SetGlobal16 => {
                     let idx = self.read_u16() as usize;
                     let name = match self.read_constant(idx) {
-                        PrimitiveValue::String(s) => s.clone(),
+                        Value::String(s) => s.clone(),
                         _ => {
                             let (src, span) = self.get_context();
                             return Err(self.error(RuntimeError::TypeError {
@@ -362,7 +384,7 @@ impl VM {
                 Opcode::GetGlobal => {
                     let idx = self.read_byte() as usize;
                     let name = match self.read_constant(idx) {
-                        PrimitiveValue::String(s) => s.clone(),
+                        Value::String(s) => s.clone(),
                         _ => {
                             let (src, span) = self.get_context();
                             return Err(self.error(RuntimeError::TypeError {
@@ -386,7 +408,7 @@ impl VM {
                 Opcode::GetGlobal16 => {
                     let idx = self.read_u16() as usize;
                     let name = match self.read_constant(idx) {
-                        PrimitiveValue::String(s) => s.clone(),
+                        Value::String(s) => s.clone(),
                         _ => {
                             let (src, span) = self.get_context();
                             return Err(self.error(RuntimeError::TypeError {
@@ -426,13 +448,13 @@ impl VM {
                         })
                     })?;
                     match (a, b) {
-                        (PrimitiveValue::Number(a_n), PrimitiveValue::Number(b_n)) => {
-                            self.stack.push(PrimitiveValue::Number(a_n + b_n))
+                        (Value::Number(a_n), Value::Number(b_n)) => {
+                            self.stack.push(Value::Number(a_n + b_n))
                         }
-                        (PrimitiveValue::String(a_s), PrimitiveValue::String(b_s)) => {
+                        (Value::String(a_s), Value::String(b_s)) => {
                             let mut r = a_s;
                             r.push_str(&b_s);
-                            self.stack.push(PrimitiveValue::String(r));
+                            self.stack.push(Value::String(r));
                         }
                         (l, r) => {
                             let (src, span) = self.get_context();
@@ -476,10 +498,10 @@ impl VM {
                     })?;
 
                     match (callee, index_val) {
-                        (PrimitiveValue::String(s), PrimitiveValue::Number(n)) => {
+                        (Value::String(s), Value::Number(n)) => {
                             let idx = n as usize;
                             if let Some(c) = s.chars().nth(idx) {
-                                self.stack.push(PrimitiveValue::String(c.to_string()));
+                                self.stack.push(Value::String(c.to_string()));
                             } else {
                                 let (src, span) = self.get_context();
                                 return Err(self.error(RuntimeError::GeneralError {
@@ -505,7 +527,7 @@ impl VM {
                 Opcode::Divide => self.binary_op(|a, b| a / b)?,
                 Opcode::Negate => {
                     let v = self.pop_number()?;
-                    self.stack.push(PrimitiveValue::Number(-v));
+                    self.stack.push(Value::Number(-v));
                 }
                 Opcode::Log => {
                     let arg_count = self.read_byte() as usize;
@@ -520,7 +542,7 @@ impl VM {
                     let arg_start_index = self.stack.len() - arg_count;
                     let format_string_val = &self.stack[arg_start_index];
                     let mut format_string = match format_string_val {
-                        PrimitiveValue::String(s) => s.clone(),
+                        Value::String(s) => s.clone(),
                         _ => {
                             let (src, span) = self.get_context();
                             return Err(self.error(RuntimeError::TypeError {
@@ -541,7 +563,7 @@ impl VM {
                             None => break,
                         }
                     }
-                    println! ("{format_string}");
+                    println!("{format_string}");
                     for _ in 0..arg_count {
                         self.stack.pop();
                     }
@@ -584,7 +606,7 @@ impl VM {
                             span,
                         })
                     })?;
-                    self.stack.push(PrimitiveValue::Bool(a == b));
+                    self.stack.push(Value::Bool(a == b));
                 }
                 Opcode::NotEqual => {
                     let b = self.stack.pop().ok_or_else(|| {
@@ -603,7 +625,7 @@ impl VM {
                             span,
                         })
                     })?;
-                    self.stack.push(PrimitiveValue::Bool(a != b));
+                    self.stack.push(Value::Bool(a != b));
                 }
                 Opcode::Not => {
                     let value = self.stack.pop().ok_or_else(|| {
@@ -615,22 +637,22 @@ impl VM {
                         })
                     })?;
                     let is_falsey = self.is_falsey(&value);
-                    self.stack.push(PrimitiveValue::Bool(is_falsey));
+                    self.stack.push(Value::Bool(is_falsey));
                 }
                 Opcode::Less => {
                     let b = self.pop_number()?;
                     let a = self.pop_number()?;
-                    self.stack.push(PrimitiveValue::Bool(a < b));
+                    self.stack.push(Value::Bool(a < b));
                 }
                 Opcode::Greater => {
                     let b = self.pop_number()?;
                     let a = self.pop_number()?;
-                    self.stack.push(PrimitiveValue::Bool(a > b));
+                    self.stack.push(Value::Bool(a > b));
                 }
                 Opcode::Geq => {
                     let b = self.pop_number()?;
                     let a = self.pop_number()?;
-                    self.stack.push(PrimitiveValue::Bool(a >= b));
+                    self.stack.push(Value::Bool(a >= b));
                 }
                 Opcode::TypeOf => {
                     let value = self.stack.pop().ok_or_else(|| {
@@ -642,8 +664,7 @@ impl VM {
                         })
                     })?;
                     let type_name = value.type_name();
-                    self.stack
-                        .push(PrimitiveValue::String(type_name.to_string()));
+                    self.stack.push(Value::String(type_name.to_string()));
                 }
             }
         }
@@ -665,14 +686,14 @@ impl VM {
         b
     }
 
-    fn read_constant(&self, const_idx: usize) -> &PrimitiveValue {
+    fn read_constant(&self, const_idx: usize) -> &Value {
         let frame = self.frames.last().unwrap();
         &frame.function.chunk.constants[const_idx]
     }
 
     fn pop_number(&mut self) -> Result<f64, RuntimeError> {
         match self.stack.pop() {
-            Some(PrimitiveValue::Number(n)) => Ok(n),
+            Some(Value::Number(n)) => Ok(n),
             _ => {
                 let (src, span) = self.get_context();
                 Err(self.error(RuntimeError::TypeError {
@@ -691,7 +712,7 @@ impl VM {
     {
         let b = self.pop_number()?;
         let a = self.pop_number()?;
-        self.stack.push(PrimitiveValue::Number(op(a, b)));
+        self.stack.push(Value::Number(op(a, b)));
         Ok(())
     }
 }

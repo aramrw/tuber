@@ -1,0 +1,21 @@
+use crate::bytecode::Function;
+
+// The Heap now owns a single, unified list of all objects.
+#[derive(Debug, Default)]
+pub struct Heap {
+    pub objects: Vec<Object>,
+}
+
+// Represents any value that lives on the heap.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Object {
+    String(String),
+    Function(Box<Function>),
+}
+
+impl Heap {
+    pub fn add_object(&mut self, object: Object) -> usize {
+        self.objects.push(object);
+        self.objects.len() - 1
+    }
+}

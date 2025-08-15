@@ -10,8 +10,9 @@ mod bytecode;
 mod parser;
 mod vm;
 mod compiler;
+mod heap;
 
-pub use crate::bytecode::{Chunk, Opcode, PrimitiveValue};
+pub use crate::bytecode::{Chunk, Opcode, Value};
 pub use crate::compiler::compile::Compiler;
 use crate::parser::PaperToken;
 pub use crate::vm::VM;

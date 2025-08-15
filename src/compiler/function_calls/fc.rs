@@ -2,7 +2,7 @@ use std::error::Error;
 
 use miette::NamedSource;
 
-use crate::{Opcode, PrimitiveValue, ast::{Expression, FunctionCallExpression, Identifier}, compiler::compile::{Compiler, CompilerError, BuiltinFunction},};
+use crate::{Opcode, Value, ast::{Expression, FunctionCallExpression, Identifier}, compiler::compile::{Compiler, CompilerError, BuiltinFunction},};
 
 impl<'a> Compiler<'a> {
     pub fn function_call_expression_branch(
@@ -23,7 +23,7 @@ impl<'a> Compiler<'a> {
                         self.chunk.write_byte(Opcode::Log as u8, span);
                         self.chunk.write_byte(fce.arguments.len() as u8, span);
 
-                        let null_idx = self.chunk.add_constant(PrimitiveValue::Null);
+                        let null_idx = self.chunk.add_constant(Value::Null);
                         self.emit_constant(null_idx, span);
 
                         return Ok(());

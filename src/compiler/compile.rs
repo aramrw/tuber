@@ -1,5 +1,6 @@
-use crate::ast::*;
-use crate::bytecode::{Chunk, Opcode, PrimitiveValue};
+use crate::bytecode::{Chunk, Opcode, Value};
+use crate::heap::Heap;
+use crate::{ast::*, heap};
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use std::collections::HashMap;
 use thiserror::Error;
@@ -109,6 +110,7 @@ pub struct Global {
 
 pub struct Compiler<'a> {
     pub chunk: Chunk,
+    pub heap: Heap,
     pub break_points: Vec<Vec<usize>>,
     pub globals: HashMap<String, Global>,
     pub locals: Vec<Local>,
@@ -132,6 +134,7 @@ impl<'a> Compiler<'a> {
             chunk: Chunk::new(),
             break_points: vec![],
             globals: HashMap::new(),
+            heap: Heap::default(),
             locals: Vec::new(),
             scope_depth: 0,
             source,
@@ -241,7 +244,7 @@ impl<'a> Compiler<'a> {
 
         // Add an implicit 'return null' if the function doesn't end with a return statement
         let func_span = func.span;
-        let null_const_idx = func_compiler.chunk.add_constant(PrimitiveValue::Null);
+        let null_const_idx = func_compiler.chunk.add_constant(Value::Null);
         func_compiler
             .chunk
             .write_byte(Opcode::Constant as u8, func_span);
@@ -259,10 +262,12 @@ impl<'a> Compiler<'a> {
             chunk: func_compiler.chunk,
         };
 
-        // Add the function object to the main chunk's constants and define it as a global variable
-        let const_idx = self
-            .chunk
-            .add_constant(PrimitiveValue::Function(Box::new(compiled_fn)));
+        // Create the heap object
+        let function_obj = crate::heap::Object::Function(Box::new(compiled_fn));
+        // Add it to the heap and get an index
+        let obj_idx = self.heap.add_object(function_obj);
+        // Create a value that points to it
+        let const_idx = self.chunk.add_constant(Value::Object(obj_idx));
         self.emit_constant(const_idx, func.name.span);
         self.define_variable(&func.name, false);
 
@@ -468,7 +473,7 @@ impl<'a> Compiler<'a> {
                     //     locals = self.locals
                     // );
                 } else {
-                    let null_idx = self.chunk.add_constant(PrimitiveValue::Null);
+                    let null_idx = self.chunk.add_constant(Value::Null);
                     self.emit_constant(null_idx, span);
                 }
                 self.chunk.write_byte(Opcode::Return as u8, span);
@@ -478,17 +483,14 @@ impl<'a> Compiler<'a> {
     }
 
     fn define_variable(&mut self, name: &Identifier, _mutable: bool) {
-        // If we're in a local scope, the variable was already added
-        // to the locals vector. The value is already on the stack.
-        // No need to mark as initialized, as it's done in add_local.
         if self.scope_depth > 0 {
             return;
         }
 
-        // It's a global variable.
-        let idx = self
-            .chunk
-            .add_constant(PrimitiveValue::String(name.name.clone()));
+        // --- FIX ---
+        let name_obj = heap::Object::String(name.name.clone());
+        let obj_idx = self.heap.add_object(name_obj);
+        let idx = self.chunk.add_constant(Value::Object(obj_idx));
         self.emit_byte_or_u16_opcode(Opcode::DefineGlobal, Opcode::DefineGlobal16, idx, name.span);
     }
 
@@ -503,9 +505,9 @@ impl<'a> Compiler<'a> {
                 self.emit_byte_or_u16_opcode(Opcode::GetLocal, Opcode::GetLocal16, slot, span);
             }
             SymbolLocation::Global => {
-                let name_idx = self
-                    .chunk
-                    .add_constant(PrimitiveValue::String(name.to_string()));
+                let name_obj = crate::heap::Object::String(name.to_string());
+                let obj_idx = self.heap.add_object(name_obj);
+                let name_idx = self.chunk.add_constant(Value::Object(obj_idx));
                 self.emit_byte_or_u16_opcode(
                     Opcode::GetGlobal,
                     Opcode::GetGlobal16,
@@ -527,7 +529,10 @@ impl<'a> Compiler<'a> {
                 self.emit_byte_or_u16_opcode(Opcode::SetLocal, Opcode::SetLocal16, slot, span);
             }
             SymbolLocation::Global => {
-                let name_idx = self.chunk.add_constant(PrimitiveValue::String(name));
+                // --- FIX ---
+                let name_obj = crate::heap::Object::String(name);
+                let obj_idx = self.heap.add_object(name_obj);
+                let name_idx = self.chunk.add_constant(Value::Object(obj_idx));
                 self.emit_byte_or_u16_opcode(
                     Opcode::SetGlobal,
                     Opcode::SetGlobal16,
@@ -578,12 +583,14 @@ impl<'a> Compiler<'a> {
                 }
             }
             Expression::BoolLiteral(b) => {
-                let idx = self.chunk.add_constant(PrimitiveValue::Bool(b.value));
+                let idx = self.chunk.add_constant(Value::Bool(b.value));
                 self.emit_constant(idx, b.span);
             }
 
             Expression::StringLiteral(s) => {
-                let idx = self.chunk.add_constant(PrimitiveValue::String(s.value));
+                let string_obj = crate::heap::Object::String(s.value);
+                let obj_idx = self.heap.add_object(string_obj);
+                let idx = self.chunk.add_constant(Value::Object(obj_idx));
                 self.emit_constant(idx, s.span);
             }
             Expression::Grouped(g) => {
@@ -617,7 +624,7 @@ impl<'a> Compiler<'a> {
                 }
             }
             Expression::NumberLiteral(n) => {
-                let idx = self.chunk.add_constant(PrimitiveValue::Number(n.value));
+                let idx = self.chunk.add_constant(Value::Number(n.value));
                 self.emit_constant(idx, n.span);
             }
             Expression::FunctionCall(function_call_expression) => {
