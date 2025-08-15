@@ -3,7 +3,7 @@ use crate::bytecode::{Chunk, Opcode, Value};
 use crate::heap::Heap;
 use crate::{DebugLvl, ast::*, heap};
 use miette::{Diagnostic, NamedSource, SourceSpan};
-use std::collections::HashMap;
+use rapidhash::fast::{RapidHashMap as HashMap, RapidHashSet as HashSet};
 use thiserror::Error;
 
 #[derive(Error, Debug, Diagnostic)]
@@ -134,7 +134,7 @@ pub struct Compiler<'a> {
 
 impl<'a> Compiler<'a> {
     pub fn new(source: &'a str, file_name: &'a str) -> Self {
-        let mut builtins = HashMap::new();
+        let mut builtins = HashMap::default();
         builtins.insert("log".to_string(), BuiltinFunction::Log);
         builtins.insert("type_of".to_string(), BuiltinFunction::TypeOf);
 
@@ -143,7 +143,7 @@ impl<'a> Compiler<'a> {
         Self {
             chunk: Chunk::new(),
             break_points: vec![],
-            globals: HashMap::new(),
+            globals: HashMap::default(),
             heap: Heap::default(),
             locals: Vec::new(),
             scope_depth: 0,

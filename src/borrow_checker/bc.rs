@@ -1,6 +1,6 @@
 // in borrow_checker/bc.rs
 
-use std::collections::HashMap;
+use rapidhash::fast::{RapidHashMap as HashMap, RapidHashSet as HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnershipState {
@@ -48,13 +48,13 @@ impl BorrowChecker {
     pub fn new() -> Self {
         // Start with one "global" scope on the stack.
         Self {
-            scopes: vec![Scope::new()],
+            scopes: vec![Scope::default()],
         }
     }
 
     /// Called by the compiler when it enters a new lexical scope (e.g., `{`).
     pub fn enter_scope(&mut self) {
-        self.scopes.push(Scope::new());
+        self.scopes.push(Scope::default());
     }
 
     /// called by the compiler when it leaves a lexical scope (e.g., `}`).

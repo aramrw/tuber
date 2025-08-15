@@ -3,7 +3,7 @@ use crate::bytecode::{Function, Opcode, Value};
 use crate::heap::{Heap, Object};
 use miette::{NamedSource, SourceSpan};
 use num_traits::FromPrimitive;
-use std::collections::HashMap;
+use rapidhash::fast::RapidHashMap as HashMap;
 use thiserror::Error;
 
 #[derive(Error, Debug, miette::Diagnostic)]
@@ -106,7 +106,7 @@ impl VM {
         Self {
             frames,
             stack,
-            globals: HashMap::new(),
+            globals: HashMap::default(),
             heap: vm_heap,
         }
     }
@@ -273,8 +273,15 @@ impl VM {
                 Opcode::Constant => {
                     let idx = self.read_byte() as usize;
                     let frame = self.frames.last().unwrap();
-                    let v = frame.function.chunk.constants[idx].clone();
-                    self.stack.push(v);
+                    let consts = &frame.function.chunk.constants;
+                    // BAD: compiler panic
+                    let Some(value) = consts.get(idx) else {
+                        let message =
+                            format!("tried to index at [idx] but len is {}", consts.len());
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::GeneralError { message, src, span }));
+                    };
+                    self.stack.push(*value);
                 }
                 Opcode::Constant16 => {
                     let idx = self.read_u16() as usize;

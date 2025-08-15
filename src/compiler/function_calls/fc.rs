@@ -32,6 +32,7 @@ impl<'a> Compiler<'a> {
                         return Ok(());
                     }
                     BuiltinFunction::TypeOf => {
+                        // gaurd clause
                         if fce.arguments.len() != 1 {
                             return Err(CompilerError::InvalidArgumentCount {
                                 name: "type_of".into(),
@@ -43,8 +44,8 @@ impl<'a> Compiler<'a> {
                         }
 
                         self.compile_expression(fce.arguments[0].clone())?;
-
                         self.chunk.write_byte(Opcode::TypeOf as u8, span);
+
                         return Ok(());
                     }
                 }
