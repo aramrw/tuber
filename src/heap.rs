@@ -1,4 +1,4 @@
-use crate::bytecode::Function;
+use crate::bytecode::{EnumInstance, Function};
 
 // The Heap now owns a single, unified list of all objects.
 #[derive(Debug, Default, Clone)]
@@ -11,6 +11,7 @@ pub struct Heap {
 pub enum Object {
     String(String),
     Function(Box<Function>),
+    Enum(EnumInstance),
 }
 
 impl Heap {
@@ -18,6 +19,5 @@ impl Heap {
         self.objects.push(object);
         self.objects.len() - 1
     }
-    pub fn drop_object(self) {
-    }
+    pub fn drop_object(self) {}
 }

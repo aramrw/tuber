@@ -111,6 +111,7 @@ pub enum SymbolLocation {
 pub enum BuiltinFunction {
     Log,
     TypeOf,
+    EnumConstructor
 }
 
 #[derive(Clone, Debug)]

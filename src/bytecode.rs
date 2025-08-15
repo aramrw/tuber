@@ -36,6 +36,21 @@ pub enum Opcode {
     Call,
     Index,
     TypeOf,
+    BuildEnum,
+}
+
+// And this is the struct we let rustc optimize.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EnumInstance {
+    // A simple, small integer to identify which variant this is.
+    // e.g., for `ares`, 0=ok, 1=e.
+    pub tag: u8,
+
+    // The data carried by the variant.
+    // Since `Value` is `Copy`, this is very efficient.
+    // For variants with no data (like a future `Option::None`),
+    // we would just store `Value::Null`.
+    pub payload: Value,
 }
 
 #[derive(Debug, Clone, PartialEq)]

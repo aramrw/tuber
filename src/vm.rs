@@ -1,5 +1,5 @@
 use crate::SOURCE_CONTEXT;
-use crate::bytecode::{Function, Opcode, Value};
+use crate::bytecode::{EnumInstance, Function, Opcode, Value};
 use crate::heap::{Heap, Object};
 use miette::{NamedSource, SourceSpan};
 use num_traits::FromPrimitive;
@@ -74,10 +74,16 @@ impl VM {
             Value::Bool(b) => b.to_string(),
             Value::Number(n) => n.to_string(),
             Value::Object(idx) => {
-                // This is the magic: it looks up the object in the heap
                 match &self.heap.objects[*idx] {
                     Object::String(s) => s.clone(),
                     Object::Function(f) => format!("<fn {}>", f.name),
+                    Object::Enum(instance) => {
+                        format!(
+                            "enum(tag: {}, payload: {})",
+                            instance.tag,
+                            self.format_value(&instance.payload) 
+                        )
+                    }
                 }
             }
         }
@@ -195,6 +201,28 @@ impl VM {
                         stack_start: callee_pos + 1,
                     };
                     self.frames.push(new_frame);
+                }
+                Opcode::BuildEnum => {
+                    let tag = self.read_byte();
+
+                    let payload = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow building enum payload".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+
+                    // 3. Create the instance and wrap it in an `Object`.
+                    let instance = EnumInstance { tag, payload };
+                    let enum_object = Object::Enum(instance);
+
+                    // 4. Allocate it on the heap.
+                    let object_idx = self.heap.add_object(enum_object);
+
+                    // 5. Push the `Value::Object` pointer back onto the stack.
+                    self.stack.push(Value::Object(object_idx));
                 }
                 Opcode::Pop => {
                     self.stack.pop().ok_or_else(|| {

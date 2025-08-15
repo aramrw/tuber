@@ -48,6 +48,21 @@ impl<'a> Compiler<'a> {
 
                         return Ok(());
                     }
+                    BuiltinFunction::EnumConstructor => {
+                        if fce.arguments.len() != 1 {
+                            return Err(CompilerError::InvalidArgumentCount {
+                                name: "type_of".into(),
+                                expected: 1,
+                                got: fce.arguments.len(),
+                                span,
+                                src: self.named_source.clone(),
+                            });
+                        }
+                        self.compile_expression(fce.arguments[0].clone())?;
+
+                        self.chunk.write_byte(Opcode::BuildEnum as u8, span);
+                        self.chunk.write_byte(0, span);
+                    }
                 }
             }
         }
