@@ -13,4 +13,5 @@ num-derive = "0.4.2"
 num-traits = "0.2.19"
 derive_more = { version = "2.0.1", features = ["display"] }
 parking_lot = { version = "0.12.4", features = ["send_guard"] }
+gxhash = { version = "=3.3.2", features = ["hybrid"] }
 # compact_str = { version = "0.9.0", features = ["rkyv"] }

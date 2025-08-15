@@ -18,4 +18,6 @@ impl Heap {
         self.objects.push(object);
         self.objects.len() - 1
     }
+    pub fn drop_object(self) {
+    }
 }
