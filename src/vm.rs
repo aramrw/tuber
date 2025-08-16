@@ -98,12 +98,13 @@ impl VM {
         let main_obj_idx = vm_heap.add_object(main_obj);
 
         let mut stack = Vec::with_capacity(256);
-        stack.push(Value::Object(main_obj_idx)); // Push the reference to the function
+        stack.push(Value::Object(main_obj_idx)); 
 
+        // init stack_start for main script's frame
         let main_frame = CallFrame {
             function: main_function,
             ip: 0,
-            stack_start: 0,
+            stack_start: 1,
         };
 
         let mut frames = Vec::with_capacity(64);
