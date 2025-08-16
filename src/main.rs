@@ -1,5 +1,5 @@
 use miette::GraphicalTheme;
-use paperc::{CLI, Compiler, DebugLvl, heap::Heap, PaperParser, SOURCE_CONTEXT, SourceContext, VM, lex};
+use paxc::{CLI, Compiler, DebugLvl, heap::Heap, PaperParser, SOURCE_CONTEXT, SourceContext, VM, lex};
 use std::fs;
 
 fn main() -> miette::Result<()> {

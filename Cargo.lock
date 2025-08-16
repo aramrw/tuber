@@ -371,22 +371,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48dd4f4a2c8405440fd0462561f0e5806bd0f77e86f51c761481bdd4018b545e"
 
 [[package]]
-name = "paperc"
-version = "0.0.1"
-dependencies = [
- "clap",
- "derive_more",
- "logos",
- "miette",
- "num-derive",
- "num-traits",
- "parking_lot",
- "rapidhash",
- "serde",
- "thiserror",
-]
-
-[[package]]
 name = "parking_lot"
 version = "0.12.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -407,6 +391,22 @@ dependencies = [
  "redox_syscall",
  "smallvec",
  "windows-targets 0.52.6",
+]
+
+[[package]]
+name = "paxc"
+version = "0.0.1"
+dependencies = [
+ "clap",
+ "derive_more",
+ "logos",
+ "miette",
+ "num-derive",
+ "num-traits",
+ "parking_lot",
+ "rapidhash",
+ "serde",
+ "thiserror",
 ]
 
 [[package]]

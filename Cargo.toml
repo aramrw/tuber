@@ -1,8 +1,8 @@
 [package]
-name = "paperc"
+name = "paxc"
 version = "0.0.1"
 edition = "2024"
-description = "the paper compiler"
+description = "the pax compiler"
 
 [dependencies]
 logos = "0.15.1"

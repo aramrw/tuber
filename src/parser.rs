@@ -35,7 +35,7 @@ fn unescape_string(s: &str) -> String {
 
 #[derive(Logos, Debug, PartialEq, Clone)]
 #[logos(skip(r"//[^\n]*|[ \t]+"))]
-pub enum PaperToken {
+pub enum LanguageToken {
     #[token("\n")]
     Newline,
 
@@ -154,8 +154,8 @@ pub enum ParserError {
     /* The parser encountered a token it didn't expect. */
     #[diagnostic(help("{expected_msg}"))]
     UnexpectedToken {
-        found: PaperToken,
-        expected: Option<PaperToken>,
+        found: LanguageToken,
+        expected: Option<LanguageToken>,
         expected_msg: String,
         #[source_code]
         src: NamedSource<String>,
@@ -166,7 +166,7 @@ pub enum ParserError {
     #[error("Expected an identifier, but found {found:?}")]
     #[diagnostic(help("Expected an identifier after 'let'. For example: 'let myVar = 10;'"))]
     ExpectedIdentifier {
-        found: PaperToken,
+        found: LanguageToken,
         #[source_code]
         src: NamedSource<String>,
         #[label("Expected identifier here")]
@@ -176,7 +176,7 @@ pub enum ParserError {
     #[error("Expected a semicolon, but found {found:?}")]
     #[diagnostic(help("Statements must be terminated with a semicolon."))]
     ExpectedSemicolon {
-        found: PaperToken,
+        found: LanguageToken,
         #[source_code]
         src: NamedSource<String>,
         #[label("Expected semicolon here")]
@@ -205,13 +205,13 @@ fn create_named_source() -> NamedSource<String> {
 }
 
 pub struct PaperParser<'a> {
-    tokens: &'a [(PaperToken, SourceSpan)],
+    tokens: &'a [(LanguageToken, SourceSpan)],
     current: usize,
 }
 
 impl<'a> PaperParser<'a> {
     fn parse_unary_expression(&mut self) -> miette::Result<Expression, ParserError> {
-        if self.peek().map_or(false, |(t, _)| *t == PaperToken::Bang) {
+        if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Bang) {
             // We've confirmed the token is '!', so it's safe to unwrap.
             let (_, op_span) = self.advance().unwrap();
             let op_span = *op_span; // Copy the span value to drop the borrow.
@@ -232,22 +232,22 @@ impl<'a> PaperParser<'a> {
     }
 
     fn parse_while_statement(&mut self) -> miette::Result<Statement, ParserError> {
-        let (_, while_span) = self.expect(PaperToken::While)?;
+        let (_, while_span) = self.expect(LanguageToken::While)?;
         let condition = self.parse_expression()?;
-        self.expect(PaperToken::Colon)?;
+        self.expect(LanguageToken::Colon)?;
 
-        let body = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Indent) {
+        let body = if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Indent) {
             // Multi-line block
-            self.expect(PaperToken::Indent)?;
+            self.expect(LanguageToken::Indent)?;
             let mut statements = Vec::new();
-            while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
+            while !self.peek().map_or(true, |(t, _)| *t == LanguageToken::Dedent) {
                 statements.push(self.parse_statement()?);
             }
-            let (_, _dedent_span) = self.expect(PaperToken::Dedent)?;
+            let (_, _dedent_span) = self.expect(LanguageToken::Dedent)?;
             statements
-        } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
+        } else if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Newline) {
             // If there's a newline but no indent, it's an indentation error
-            let (_, span) = self.expect(PaperToken::Newline)?; // Consume the newline
+            let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline
             return Err(ParserError::IndentationError {
                 message: "Expected an indented block after 'while' condition.".to_string(),
                 help_message: "Blocks of code (like while loops) must be indented.".to_string(),
@@ -268,7 +268,7 @@ impl<'a> PaperParser<'a> {
         }))
     }
 
-    pub fn new(tokens: &'a [(PaperToken, SourceSpan)]) -> Self {
+    pub fn new(tokens: &'a [(LanguageToken, SourceSpan)]) -> Self {
         Self { tokens, current: 0 }
     }
 
@@ -283,8 +283,8 @@ impl<'a> PaperParser<'a> {
     }
 
     fn parse_break_statement(&mut self) -> miette::Result<BreakStatement, ParserError> {
-        let (_, start_span) = self.expect(PaperToken::Break)?;
-        let (_, end_span) = self.expect(PaperToken::Semicolon)?;
+        let (_, start_span) = self.expect(LanguageToken::Break)?;
+        let (_, end_span) = self.expect(LanguageToken::Semicolon)?;
 
         Ok(BreakStatement {
             span: combine_spans(start_span, end_span),
@@ -294,8 +294,8 @@ impl<'a> PaperParser<'a> {
     fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {
         // // println! ("!!! Parsing statement, next token is {:?}", self.peek());
         match self.peek() {
-            Some((PaperToken::Indent, _)) => {
-                let (_, token_span) = self.expect(PaperToken::Indent)?;
+            Some((LanguageToken::Indent, _)) => {
+                let (_, token_span) = self.expect(LanguageToken::Indent)?;
 
                 let source_context_guard = SOURCE_CONTEXT.read();
                 let source_str = &source_context_guard.as_ref().unwrap().source; // Access the source string directly
@@ -317,19 +317,19 @@ impl<'a> PaperParser<'a> {
                     span: correct_span,
                 });
             }
-            Some((PaperToken::Fn, _)) => Ok(Statement::Function(self.parse_function_statement()?)),
-            Some((PaperToken::Return, _)) => Ok(Statement::Return(self.parse_return_statement()?)),
-            Some((PaperToken::Break, _)) => Ok(Statement::Break(self.parse_break_statement()?)),
-            Some((PaperToken::Let, _)) => Ok(Statement::Let(self.parse_let_statement()?)),
-            Some((PaperToken::If, _)) => Ok(Statement::If(self.parse_if_statement()?)),
-            Some((PaperToken::While, _)) => self.parse_while_statement(),
-            Some((PaperToken::Loop, _)) => Ok(Statement::Loop(self.parse_loop_statement()?)),
-            Some((PaperToken::Ident(_), _)) => {
+            Some((LanguageToken::Fn, _)) => Ok(Statement::Function(self.parse_function_statement()?)),
+            Some((LanguageToken::Return, _)) => Ok(Statement::Return(self.parse_return_statement()?)),
+            Some((LanguageToken::Break, _)) => Ok(Statement::Break(self.parse_break_statement()?)),
+            Some((LanguageToken::Let, _)) => Ok(Statement::Let(self.parse_let_statement()?)),
+            Some((LanguageToken::If, _)) => Ok(Statement::If(self.parse_if_statement()?)),
+            Some((LanguageToken::While, _)) => self.parse_while_statement(),
+            Some((LanguageToken::Loop, _)) => Ok(Statement::Loop(self.parse_loop_statement()?)),
+            Some((LanguageToken::Ident(_), _)) => {
                 if let Some((next_tok, _)) = self.tokens.get(self.current + 1) {
-                    if *next_tok == PaperToken::Assign || *next_tok == PaperToken::PlusAssign {
+                    if *next_tok == LanguageToken::Assign || *next_tok == LanguageToken::PlusAssign {
                         let (ident_tok, ident_span) = self.advance().cloned().unwrap();
                         let name = match ident_tok {
-                            PaperToken::Ident(s) => s.clone(),
+                            LanguageToken::Ident(s) => s.clone(),
                             _ => unreachable!(),
                         };
                         let ident = Identifier {
@@ -342,12 +342,12 @@ impl<'a> PaperParser<'a> {
                     }
                 }
                 let expr = self.parse_expression()?;
-                self.expect(PaperToken::Semicolon)?;
+                self.expect(LanguageToken::Semicolon)?;
                 Ok(Statement::Expression(expr))
             }
             _ => {
                 let expr = self.parse_expression()?;
-                self.expect(PaperToken::Semicolon)?;
+                self.expect(LanguageToken::Semicolon)?;
                 Ok(Statement::Expression(expr))
             }
         }
@@ -356,54 +356,54 @@ impl<'a> PaperParser<'a> {
     fn parse_function_statement(
         &mut self,
     ) -> miette::Result<ast::FunctionDeclarationStatement, ParserError> {
-        let (_, start_span) = self.expect(PaperToken::Fn)?;
+        let (_, start_span) = self.expect(LanguageToken::Fn)?;
         let (name_tok, name_span) = self.expect_identifier()?;
         let name = Identifier {
             name: match name_tok {
-                PaperToken::Ident(s) => s,
+                LanguageToken::Ident(s) => s,
                 _ => unreachable!(),
             },
             span: name_span,
         };
 
-        self.expect(PaperToken::LeftParenthesis)?;
+        self.expect(LanguageToken::LeftParenthesis)?;
         let mut parameters = Vec::new();
         if !self
             .peek()
-            .map_or(false, |(t, _)| *t == PaperToken::RightParenthesis)
+            .map_or(false, |(t, _)| *t == LanguageToken::RightParenthesis)
         {
             loop {
                 let (param_tok, param_span) = self.expect_identifier()?;
                 parameters.push(Identifier {
                     name: match param_tok {
-                        PaperToken::Ident(s) => s,
+                        LanguageToken::Ident(s) => s,
                         _ => unreachable!(),
                     },
                     span: param_span,
                 });
-                if !self.peek().map_or(false, |(t, _)| *t == PaperToken::Comma) {
+                if !self.peek().map_or(false, |(t, _)| *t == LanguageToken::Comma) {
                     break;
                 }
-                self.expect(PaperToken::Comma)?;
+                self.expect(LanguageToken::Comma)?;
             }
         }
-        self.expect(PaperToken::RightParenthesis)?;
-        self.expect(PaperToken::Colon)?;
+        self.expect(LanguageToken::RightParenthesis)?;
+        self.expect(LanguageToken::Colon)?;
 
-        let body = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Indent) {
+        let body = if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Indent) {
             // Multi-line block
-            self.expect(PaperToken::Indent)?;
+            self.expect(LanguageToken::Indent)?;
             let mut statements = Vec::new();
-            while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
+            while !self.peek().map_or(true, |(t, _)| *t == LanguageToken::Dedent) {
                 // e// println! ("Parser: Inside function body loop. Peeking: {peek_token:?}", peek_token = self.peek());
                 statements.push(self.parse_statement()?);
                 // e// println! ("Parser: After parsing statement. Current token: {current_token:?}", current_token = self.tokens.get(self.current));
             }
-            let (_, _dedent_span) = self.expect(PaperToken::Dedent)?;
+            let (_, _dedent_span) = self.expect(LanguageToken::Dedent)?;
             statements
-        } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
+        } else if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Newline) {
             // If there's a newline but no indent, it's an indentation error
-            let (_, span) = self.expect(PaperToken::Newline)?; // Consume the newline
+            let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline
             return Err(ParserError::IndentationError {
                 message: "Expected an indented block after function declaration.".to_string(),
                 help_message: "Blocks of code (like function bodies) must be indented.".to_string(),
@@ -426,15 +426,15 @@ impl<'a> PaperParser<'a> {
     }
 
     fn parse_return_statement(&mut self) -> miette::Result<ReturnStatement, ParserError> {
-        let (_, start_span) = self.expect(PaperToken::Return)?;
+        let (_, start_span) = self.expect(LanguageToken::Return)?;
         let mut value = None;
         if !self
             .peek()
-            .map_or(false, |(t, _)| *t == PaperToken::Semicolon)
+            .map_or(false, |(t, _)| *t == LanguageToken::Semicolon)
         {
             value = Some(self.parse_expression()?);
         }
-        let (_, end_span) = self.expect(PaperToken::Semicolon)?;
+        let (_, end_span) = self.expect(LanguageToken::Semicolon)?;
         Ok(ReturnStatement {
             value,
             span: combine_spans(start_span, end_span),
@@ -442,21 +442,21 @@ impl<'a> PaperParser<'a> {
     }
 
     fn parse_loop_statement(&mut self) -> miette::Result<LoopStatement, ParserError> {
-        let (_, loop_span) = self.expect(PaperToken::Loop)?;
-        self.expect(PaperToken::Colon)?;
+        let (_, loop_span) = self.expect(LanguageToken::Loop)?;
+        self.expect(LanguageToken::Colon)?;
 
-        let body = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Indent) {
+        let body = if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Indent) {
             // Multi-line block
-            self.expect(PaperToken::Indent)?;
+            self.expect(LanguageToken::Indent)?;
             let mut statements = Vec::new();
-            while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
+            while !self.peek().map_or(true, |(t, _)| *t == LanguageToken::Dedent) {
                 statements.push(self.parse_statement()?);
             }
-            let (_, _dedent_span) = self.expect(PaperToken::Dedent)?;
+            let (_, _dedent_span) = self.expect(LanguageToken::Dedent)?;
             statements
-        } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
+        } else if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Newline) {
             // If there's a newline but no indent, it's an indentation error
-            let (_, span) = self.expect(PaperToken::Newline)?; // Consume the newline
+            let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline
             return Err(ParserError::IndentationError {
                 message: "Expected an indented block after 'loop' declaration.".to_string(),
                 help_message: "Blocks of code (like loop bodies) must be indented.".to_string(),
@@ -477,9 +477,9 @@ impl<'a> PaperParser<'a> {
     }
 
     fn parse_let_statement(&mut self) -> miette::Result<LetStatement, ParserError> {
-        let (_, let_span) = self.expect(PaperToken::Let)?;
+        let (_, let_span) = self.expect(LanguageToken::Let)?;
 
-        let mutable = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Mut) {
+        let mutable = if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Mut) {
             self.advance(); // consume 'mut'
             true
         } else {
@@ -488,14 +488,14 @@ impl<'a> PaperParser<'a> {
 
         let (name_tok, name_span) = self.expect_identifier()?;
         let name = match name_tok {
-            PaperToken::Ident(s) => s.clone(),
+            LanguageToken::Ident(s) => s.clone(),
             _ => unreachable!(),
         };
         let ident = Identifier {
             name,
             span: name_span,
         };
-        self.expect(PaperToken::Assign)?;
+        self.expect(LanguageToken::Assign)?;
         let value = self.parse_expression()?;
 
         let span_before_advance = self.current_span();
@@ -505,7 +505,7 @@ impl<'a> PaperParser<'a> {
                     span: span_before_advance,
                     src: create_named_source(),
                 })?;
-        if *semi_tok != PaperToken::Semicolon {
+        if *semi_tok != LanguageToken::Semicolon {
             return Err(ParserError::ExpectedSemicolon {
                 found: semi_tok.clone(),
                 span: *semi_span,
@@ -523,8 +523,8 @@ impl<'a> PaperParser<'a> {
 
     fn expect(
         &mut self,
-        expected: PaperToken,
-    ) -> miette::Result<(PaperToken, SourceSpan), ParserError> {
+        expected: LanguageToken,
+    ) -> miette::Result<(LanguageToken, SourceSpan), ParserError> {
         let span_before_advance = self.current_span();
         let next = self
             .advance()
@@ -545,7 +545,7 @@ impl<'a> PaperParser<'a> {
         }
     }
 
-    fn expect_identifier(&mut self) -> miette::Result<(PaperToken, SourceSpan), ParserError> {
+    fn expect_identifier(&mut self) -> miette::Result<(LanguageToken, SourceSpan), ParserError> {
         let span_before_advance = self.current_span();
         let next = self
             .advance()
@@ -554,7 +554,7 @@ impl<'a> PaperParser<'a> {
                 src: create_named_source(),
             })?;
         match next.0 {
-            PaperToken::Ident(_) => Ok((next.0.clone(), next.1)),
+            LanguageToken::Ident(_) => Ok((next.0.clone(), next.1)),
             _ => Err(ParserError::ExpectedIdentifier {
                 found: next.0.clone(),
                 span: next.1,
@@ -579,8 +579,8 @@ impl<'a> PaperParser<'a> {
         let op_span = next.1;
 
         let operator = match op {
-            PaperToken::Assign => AssignmentOperator::Assign,
-            PaperToken::PlusAssign => AssignmentOperator::PlusAssign,
+            LanguageToken::Assign => AssignmentOperator::Assign,
+            LanguageToken::PlusAssign => AssignmentOperator::PlusAssign,
             _ => {
                 return Err(ParserError::UnexpectedToken {
                     found: op.clone(),
@@ -601,7 +601,7 @@ impl<'a> PaperParser<'a> {
                     span: span_before_advance,
                     src: create_named_source(),
                 })?;
-        if *semi_tok != PaperToken::Semicolon {
+        if *semi_tok != LanguageToken::Semicolon {
             return Err(ParserError::ExpectedSemicolon {
                 found: semi_tok.clone(),
                 span: *semi_span,
@@ -618,22 +618,22 @@ impl<'a> PaperParser<'a> {
     }
 
     fn parse_if_statement(&mut self) -> miette::Result<IfStatement, ParserError> {
-        let (_, if_span) = self.expect(PaperToken::If)?;
+        let (_, if_span) = self.expect(LanguageToken::If)?;
         let condition = self.parse_expression()?;
-        self.expect(PaperToken::Colon)?;
+        self.expect(LanguageToken::Colon)?;
 
-        let then_branch = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Indent) {
+        let then_branch = if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Indent) {
             // Multi-line block
-            self.expect(PaperToken::Indent)?;
+            self.expect(LanguageToken::Indent)?;
             let mut statements = Vec::new();
-            while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
+            while !self.peek().map_or(true, |(t, _)| *t == LanguageToken::Dedent) {
                 statements.push(self.parse_statement()?);
             }
-            let (_, _dedent_span) = self.expect(PaperToken::Dedent)?;
+            let (_, _dedent_span) = self.expect(LanguageToken::Dedent)?;
             statements
-        } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
+        } else if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Newline) {
             // If there's a newline but no indent, it's an indentation error
-            let (_, span) = self.expect(PaperToken::Newline)?; // Consume the newline
+            let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline
             return Err(ParserError::IndentationError {
                 message: "Expected an indented block after 'if' condition.".to_string(),
                 help_message: "Blocks of code (like if statements) must be indented.".to_string(),
@@ -646,22 +646,22 @@ impl<'a> PaperParser<'a> {
         };
 
         let mut end_span = then_branch.last().unwrap().span();
-        let else_branch = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Else) {
+        let else_branch = if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Else) {
             self.advance(); // consume 'else'
-            self.expect(PaperToken::Colon)?;
+            self.expect(LanguageToken::Colon)?;
 
-            let else_statements = if self.peek().map_or(false, |(t, _)| *t == PaperToken::Indent) {
+            let else_statements = if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Indent) {
                 // Multi-line else block
-                self.expect(PaperToken::Indent)?;
+                self.expect(LanguageToken::Indent)?;
                 let mut statements = Vec::new();
-                while !self.peek().map_or(true, |(t, _)| *t == PaperToken::Dedent) {
+                while !self.peek().map_or(true, |(t, _)| *t == LanguageToken::Dedent) {
                     statements.push(self.parse_statement()?);
                 }
-                let (_, _dedent_span) = self.expect(PaperToken::Dedent)?;
+                let (_, _dedent_span) = self.expect(LanguageToken::Dedent)?;
                 statements
-            } else if self.peek().map_or(false, |(t, _)| *t == PaperToken::Newline) {
+            } else if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Newline) {
                 // If there's a newline but no indent, it's an indentation error
-                let (_, span) = self.expect(PaperToken::Newline)?; // Consume the newline
+                let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline
                 return Err(ParserError::IndentationError {
                     message: "Expected an indented block after 'else' keyword.".to_string(),
                     help_message: "Blocks of code (like else statements) must be indented.".to_string(),
@@ -693,7 +693,7 @@ impl<'a> PaperParser<'a> {
     fn parse_equality_expression(&mut self) -> miette::Result<Expression, ParserError> {
         let mut expr = self.parse_comparison_expression()?;
         loop {
-            if let Some((PaperToken::EqEq, _)) = self.peek() {
+            if let Some((LanguageToken::EqEq, _)) = self.peek() {
                 self.advance();
                 let right = self.parse_comparison_expression()?;
                 let span = combine_spans(expr.span(), right.span());
@@ -704,7 +704,7 @@ impl<'a> PaperParser<'a> {
                     span,
                 });
                 continue;
-            } else if let Some((PaperToken::BangEq, _)) = self.peek() {
+            } else if let Some((LanguageToken::BangEq, _)) = self.peek() {
                 self.advance();
                 let right = self.parse_comparison_expression()?;
                 let span = combine_spans(expr.span(), right.span());
@@ -724,7 +724,7 @@ impl<'a> PaperParser<'a> {
     fn parse_addition_expression(&mut self) -> miette::Result<Expression, ParserError> {
         let mut expr = self.parse_unary_expression()?; // <-- Changed from parse_left_expression
         loop {
-            if let Some((PaperToken::Plus, _)) = self.peek() {
+            if let Some((LanguageToken::Plus, _)) = self.peek() {
                 self.advance();
                 let right = self.parse_unary_expression()?; // <-- Changed from parse_left_expression
                 let span = combine_spans(expr.span(), right.span());
@@ -745,7 +745,7 @@ impl<'a> PaperParser<'a> {
         let mut expr = self.parse_addition_expression()?;
         loop {
             match self.peek() {
-                Some((PaperToken::Geq, _)) => {
+                Some((LanguageToken::Geq, _)) => {
                     self.advance();
                     let right = self.parse_addition_expression()?;
                     let span = combine_spans(expr.span(), right.span());
@@ -757,7 +757,7 @@ impl<'a> PaperParser<'a> {
                     });
                     continue;
                 }
-                Some((PaperToken::Lt, _)) => {
+                Some((LanguageToken::Lt, _)) => {
                     self.advance();
                     let right = self.parse_addition_expression()?;
                     let span = combine_spans(expr.span(), right.span());
@@ -769,7 +769,7 @@ impl<'a> PaperParser<'a> {
                     });
                     continue;
                 }
-                Some((PaperToken::Gt, _)) => {
+                Some((LanguageToken::Gt, _)) => {
                     self.advance();
                     let right = self.parse_addition_expression()?;
                     let span = combine_spans(expr.span(), right.span());
@@ -794,7 +794,7 @@ impl<'a> PaperParser<'a> {
         loop {
             if self
                 .peek()
-                .map_or(false, |(t, _)| *t == PaperToken::LeftParenthesis)
+                .map_or(false, |(t, _)| *t == LanguageToken::LeftParenthesis)
             {
                 expr = self.finish_call_expression(expr)?;
             } else {
@@ -808,23 +808,23 @@ impl<'a> PaperParser<'a> {
         &mut self,
         callee: Expression,
     ) -> miette::Result<Expression, ParserError> {
-        self.expect(PaperToken::LeftParenthesis)?;
+        self.expect(LanguageToken::LeftParenthesis)?;
         let mut args = Vec::new();
 
         if !self
             .peek()
-            .map_or(false, |(t, _)| *t == PaperToken::RightParenthesis)
+            .map_or(false, |(t, _)| *t == LanguageToken::RightParenthesis)
         {
             loop {
                 args.push(self.parse_expression()?);
-                if !self.peek().map_or(false, |(t, _)| *t == PaperToken::Comma) {
+                if !self.peek().map_or(false, |(t, _)| *t == LanguageToken::Comma) {
                     break;
                 }
-                self.expect(PaperToken::Comma)?;
+                self.expect(LanguageToken::Comma)?;
             }
         }
 
-        let (_, end_span) = self.expect(PaperToken::RightParenthesis)?;
+        let (_, end_span) = self.expect(LanguageToken::RightParenthesis)?;
         let span = combine_spans(callee.span(), end_span);
 
         Ok(Expression::FunctionCall(FunctionCallExpression {
@@ -846,24 +846,24 @@ impl<'a> PaperParser<'a> {
         let tok = cur.0.clone();
         let span = cur.1;
         match tok {
-            PaperToken::Number(n) => {
+            LanguageToken::Number(n) => {
                 Ok(Expression::NumberLiteral(NumberLiteral { value: n, span }))
             }
-            PaperToken::Ident(s) => Ok(Expression::Identifier(Identifier { name: s, span })),
-            PaperToken::String(s) => {
+            LanguageToken::Ident(s) => Ok(Expression::Identifier(Identifier { name: s, span })),
+            LanguageToken::String(s) => {
                 Ok(Expression::StringLiteral(StringLiteral { value: s, span }))
             }
-            PaperToken::True => Ok(Expression::BoolLiteral(ast::BoolLiteral {
+            LanguageToken::True => Ok(Expression::BoolLiteral(ast::BoolLiteral {
                 value: true,
                 span,
             })),
-            PaperToken::False => Ok(Expression::BoolLiteral(ast::BoolLiteral {
+            LanguageToken::False => Ok(Expression::BoolLiteral(ast::BoolLiteral {
                 value: false,
                 span,
             })),
-            PaperToken::LeftParenthesis => {
+            LanguageToken::LeftParenthesis => {
                 let expr = self.parse_expression()?;
-                let (_, end_span) = self.expect(PaperToken::RightParenthesis)?;
+                let (_, end_span) = self.expect(LanguageToken::RightParenthesis)?;
                 Ok(Expression::Grouped(GroupedExpression {
                     expression: Box::new(expr),
                     span: combine_spans(span, end_span),
@@ -885,9 +885,9 @@ impl<'a> PaperParser<'a> {
         &mut self,
         callee: Expression,
     ) -> miette::Result<Expression, ParserError> {
-        self.expect(PaperToken::LeftBracket)?;
+        self.expect(LanguageToken::LeftBracket)?;
         let index = self.parse_expression()?;
-        let (_, end_span) = self.expect(PaperToken::RightBracket)?;
+        let (_, end_span) = self.expect(LanguageToken::RightBracket)?;
         Ok(Expression::Index(IndexExpression {
             callee: Box::new(callee.clone()),
             index: Box::new(index),
@@ -900,12 +900,12 @@ impl<'a> PaperParser<'a> {
         loop {
             if self
                 .peek()
-                .map_or(false, |(t, _)| *t == PaperToken::LeftParenthesis)
+                .map_or(false, |(t, _)| *t == LanguageToken::LeftParenthesis)
             {
                 expr = self.finish_call_expression(expr)?;
             } else if self
                 .peek()
-                .map_or(false, |(t, _)| *t == PaperToken::LeftBracket)
+                .map_or(false, |(t, _)| *t == LanguageToken::LeftBracket)
             {
                 expr = self.finish_index_expression(expr)?;
             } else {
@@ -915,11 +915,11 @@ impl<'a> PaperParser<'a> {
         Ok(expr)
     }
 
-    fn peek(&self) -> Option<&(PaperToken, SourceSpan)> {
+    fn peek(&self) -> Option<&(LanguageToken, SourceSpan)> {
         self.tokens.get(self.current)
     }
 
-    fn advance(&mut self) -> Option<&(PaperToken, SourceSpan)> {
+    fn advance(&mut self) -> Option<&(LanguageToken, SourceSpan)> {
         if !self.is_at_end() {
             self.current += 1;
         }

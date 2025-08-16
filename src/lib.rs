@@ -18,7 +18,7 @@ mod ptr;
 
 pub use crate::bytecode::{Chunk, Opcode, Value};
 pub use crate::compiler::compile::Compiler;
-use crate::parser::PaperToken;
+use crate::parser::LanguageToken;
 pub use crate::vm::VM;
 
 pub use crate::ast::Program;
@@ -84,10 +84,10 @@ pub enum IndentationError {
 /// Processes the raw token stream to handle newlines and indentation.
 /// This function is responsible for inserting `Indent` and `Dedent` tokens.
 fn process_indentation(
-    mut lexer: Peekable<SpannedIter<PaperToken>>,
+    mut lexer: Peekable<SpannedIter<LanguageToken>>,
     source: &str,
     file_name: &str,
-) -> miette::Result<Vec<(PaperToken, SourceSpan)>, IndentationError> {
+) -> miette::Result<Vec<(LanguageToken, SourceSpan)>, IndentationError> {
     let mut processed_tokens = Vec::new();
     let mut indent_stack: Vec<usize> = vec![0];
     let mut line_has_tokens = false;
@@ -107,7 +107,7 @@ fn process_indentation(
             }
         };
 
-        if token == PaperToken::Newline {
+        if token == LanguageToken::Newline {
             if line_has_tokens {
                 let mut next_indent = 0;
                 if let Some((_, next_span)) = lexer.peek() {
@@ -133,11 +133,11 @@ fn process_indentation(
 
                 if next_indent > last_indent {
                     indent_stack.push(next_indent);
-                    processed_tokens.push((PaperToken::Indent, new_span));
+                    processed_tokens.push((LanguageToken::Indent, new_span));
                 } else {
                     while next_indent < *indent_stack.last().unwrap() {
                         indent_stack.pop();
-                        processed_tokens.push((PaperToken::Dedent, new_span));
+                        processed_tokens.push((LanguageToken::Dedent, new_span));
                     }
                     if next_indent != *indent_stack.last().unwrap() {
                         let error_span = (span.start, next_indent).into();
@@ -162,7 +162,7 @@ fn process_indentation(
     };
     while indent_stack.len() > 1 {
         indent_stack.pop();
-        processed_tokens.push((PaperToken::Dedent, final_span));
+        processed_tokens.push((LanguageToken::Dedent, final_span));
     }
 
     Ok(processed_tokens)
@@ -254,8 +254,8 @@ fn process_indentation(
 //     Ok(processed_tokens)
 // }
 
-pub fn lex(input: &str, file_name: &str) -> miette::Result<Vec<(PaperToken, SourceSpan)>> {
-    let lexer = PaperToken::lexer(input).spanned().peekable();
+pub fn lex(input: &str, file_name: &str) -> miette::Result<Vec<(LanguageToken, SourceSpan)>> {
+    let lexer = LanguageToken::lexer(input).spanned().peekable();
 
     // The process_indentation function now returns a Result, so we use `?`
     let tokens = process_indentation(lexer, input, file_name)?;
@@ -263,7 +263,7 @@ pub fn lex(input: &str, file_name: &str) -> miette::Result<Vec<(PaperToken, Sour
     // Filter out Newline tokens as the parser doesn't need them anymore
     let final_tokens = tokens
         .into_iter()
-        .filter(|(tok, _)| *tok != PaperToken::Newline)
+        .filter(|(tok, _)| *tok != LanguageToken::Newline)
         .collect();
 
     Ok(final_tokens)
