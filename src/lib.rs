@@ -1,4 +1,4 @@
-use clap::{Parser, ValueEnum};
+use clap::{Parser as ClapParser, ValueEnum};
 use logos::{Logos, SpannedIter};
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use parking_lot::RwLock;
@@ -22,9 +22,9 @@ use crate::parser::LanguageToken;
 pub use crate::vm::VM;
 
 pub use crate::ast::Program;
-pub use crate::parser::{PaperParser, ParserError};
+pub use crate::parser::{Parser, ParserError};
 
-#[derive(Parser, Debug)]
+#[derive(ClapParser, Debug)]
 #[command(author, version, about, long_about = None)]
 pub struct PaperCompilerArgs {
     /// Path to the .ppr file to lex

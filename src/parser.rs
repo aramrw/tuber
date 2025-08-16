@@ -204,12 +204,12 @@ fn create_named_source() -> NamedSource<String> {
     }
 }
 
-pub struct PaperParser<'a> {
+pub struct Parser<'a> {
     tokens: &'a [(LanguageToken, SourceSpan)],
     current: usize,
 }
 
-impl<'a> PaperParser<'a> {
+impl<'a> Parser<'a> {
     fn parse_unary_expression(&mut self) -> miette::Result<Expression, ParserError> {
         if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Bang) {
             // We've confirmed the token is '!', so it's safe to unwrap.
