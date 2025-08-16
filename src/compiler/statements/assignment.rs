@@ -42,7 +42,7 @@ impl<'a> Compiler<'a> {
         // --- THE FIX ---
         // A statement should not leave any net result on the stack.
         // Pop the final value of the assignment.
-        self.chunk.write_byte(Opcode::Pop as u8, assign.span);
+        //self.chunk.write_byte(Opcode::Pop as u8, assign.span);
         
         Ok(())
     }

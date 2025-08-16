@@ -449,9 +449,6 @@ impl<'a> Compiler<'a> {
                 self.begin_scope();
                 self.break_points.push(Vec::new());
 
-                // --- MODIFICATION START ---
-
-                // Process all but the last statement normally.
                 let body_len = while_stmt.body.len();
                 for (i, s) in while_stmt.body.into_iter().enumerate() {
                     // If this is the last statement AND it's an expression,
@@ -468,8 +465,6 @@ impl<'a> Compiler<'a> {
                         self.compile_statement(s)?;
                     }
                 }
-
-                // --- MODIFICATION END ---
 
                 self.end_scope(span);
 
@@ -727,8 +722,8 @@ impl<'a> Compiler<'a> {
     }
 
     fn patch_jump(&mut self, jump_location: usize) {
-        let offset = self.chunk.code.len() - jump_location - 2; // -2 for the jump instruction itself
-        self.chunk.code[jump_location] = (offset >> 8) as u8;
-        self.chunk.code[jump_location + 1] = (offset & 0xFF) as u8;
+        let jump_target = self.chunk.code.len();
+        self.chunk.code[jump_location] = (jump_target >> 8) as u8;
+        self.chunk.code[jump_location + 1] = (jump_target & 0xFF) as u8;
     }
 }

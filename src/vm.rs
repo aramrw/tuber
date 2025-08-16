@@ -73,19 +73,17 @@ impl VM {
             Value::Null => "null".to_string(),
             Value::Bool(b) => b.to_string(),
             Value::Number(n) => n.to_string(),
-            Value::Object(idx) => {
-                match &self.heap.objects[*idx] {
-                    Object::String(s) => s.clone(),
-                    Object::Function(f) => format!("<fn {}>", f.name),
-                    Object::Enum(instance) => {
-                        format!(
-                            "enum(tag: {}, payload: {})",
-                            instance.tag,
-                            self.format_value(&instance.payload) 
-                        )
-                    }
+            Value::Object(idx) => match &self.heap.objects[*idx] {
+                Object::String(s) => s.clone(),
+                Object::Function(f) => format!("<fn {}>", f.name),
+                Object::Enum(instance) => {
+                    format!(
+                        "enum(tag: {}, payload: {})",
+                        instance.tag,
+                        self.format_value(&instance.payload)
+                    )
                 }
-            }
+            },
         }
     }
 
@@ -98,7 +96,7 @@ impl VM {
         let main_obj_idx = vm_heap.add_object(main_obj);
 
         let mut stack = Vec::with_capacity(256);
-        stack.push(Value::Object(main_obj_idx)); 
+        stack.push(Value::Object(main_obj_idx));
 
         // init stack_start for main script's frame
         let main_frame = CallFrame {
@@ -252,7 +250,7 @@ impl VM {
                     let frame = self.frames.last().unwrap();
                     let val = self
                         .stack
-                        .last()
+                        .pop()
                         .ok_or_else(|| {
                             let (src, span) = self.get_context();
                             self.error(RuntimeError::GeneralError {
@@ -269,7 +267,7 @@ impl VM {
                     let frame = self.frames.last().unwrap();
                     let val = self
                         .stack
-                        .last()
+                        .pop()
                         .ok_or_else(|| {
                             let (src, span) = self.get_context();
                             self.error(RuntimeError::GeneralError {
@@ -417,7 +415,7 @@ impl VM {
                         }
                     };
                     // --- FIX: Use .last().cloned() to PEEK instead of POP ---
-                    let val = self.stack.last().cloned().ok_or_else(|| {
+                    let val = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
                         self.error(RuntimeError::GeneralError {
                             message: "Stack underflow for set".into(),
@@ -462,7 +460,7 @@ impl VM {
                         }
                     };
                     // --- FIX: Use .last().cloned() to PEEK instead of POP ---
-                    let val = self.stack.last().cloned().ok_or_else(|| {
+                    let val = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
                         self.error(RuntimeError::GeneralError {
                             message: "Stack underflow for set".into(),
