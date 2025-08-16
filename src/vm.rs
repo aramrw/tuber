@@ -56,14 +56,14 @@ struct CallFrame {
     stack_start: usize,
 }
 
-pub struct VM {
+pub struct VM<'a> {
     frames: Vec<CallFrame>,
     stack: Vec<Value>,
     globals: HashMap<String, Value>,
-    heap: Heap,
+    heap: &'a mut Heap,
 }
 
-impl VM {
+impl<'a> VM<'a> {
     fn is_falsey(&self, value: &Value) -> bool {
         matches!(value, Value::Null | Value::Bool(false))
     }
@@ -87,10 +87,7 @@ impl VM {
         }
     }
 
-    pub fn new(main_function: Box<Function>, heap: Heap) -> Self {
-        // <-- CHANGE SIGNATURE
-        let mut vm_heap = heap;
-
+    pub fn new(main_function: Box<Function>, vm_heap: &'a mut Heap) -> Self {
         // The main script function is the first object we manage.
         let main_obj = Object::Function(main_function.clone());
         let main_obj_idx = vm_heap.add_object(main_obj);

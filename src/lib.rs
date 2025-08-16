@@ -10,7 +10,7 @@ use thiserror::Error;
 mod ast;
 mod bytecode;
 mod compiler;
-mod heap;
+pub mod heap;
 mod parser;
 mod vm;
 mod borrow_checker;

@@ -1,4 +1,4 @@
-use crate::CLI;
+use crate::{bytecode, CLI};
 use crate::bytecode::{Chunk, Opcode, Value};
 use crate::heap::Heap;
 use crate::{DebugLvl, ast::*, heap};
@@ -121,7 +121,7 @@ pub struct Global {
 
 pub struct Compiler<'a> {
     pub chunk: Chunk,
-    pub heap: Heap,
+    pub heap: &'a mut Heap,
     pub break_points: Vec<Vec<usize>>,
     pub globals: HashMap<String, Global>,
     pub locals: Vec<Local>,
@@ -134,7 +134,7 @@ pub struct Compiler<'a> {
 }
 
 impl<'a> Compiler<'a> {
-    pub fn new(source: &'a str, file_name: &'a str) -> Self {
+    pub fn new(source: &'a str, file_name: &'a str, heap: &'a mut Heap) -> Self {
         let mut builtins = HashMap::default();
         builtins.insert("log".to_string(), BuiltinFunction::Log);
         builtins.insert("type_of".to_string(), BuiltinFunction::TypeOf);
@@ -145,7 +145,7 @@ impl<'a> Compiler<'a> {
             chunk: Chunk::new(),
             break_points: vec![],
             globals: HashMap::default(),
-            heap: Heap::default(),
+            heap,
             locals: Vec::new(),
             scope_depth: 0,
             source,
@@ -159,7 +159,7 @@ impl<'a> Compiler<'a> {
     pub fn compile(
         mut self,
         program: Program,
-    ) -> miette::Result<(crate::bytecode::Function, Heap), CompilerError> {
+    ) -> miette::Result<bytecode::Function, CompilerError> {
         // Pass 1: Compile all user-written statements as before.
         for stmt in program.statements {
             self.last_span = stmt.span();
@@ -203,7 +203,7 @@ impl<'a> Compiler<'a> {
             arity: 0,
             chunk: self.chunk,
         };
-        Ok((main_script, self.heap))
+        Ok(main_script)
     }
 
     fn add_local(
@@ -254,7 +254,7 @@ impl<'a> Compiler<'a> {
             chunk: Chunk::new(), // A fresh chunk for the function's bytecode
             // TEMPORARY: Clone the heap.
             // A better long-term solution is a mutable reference.
-            heap: self.heap.clone(),
+            heap: self.heap,
             break_points: vec![],          // Function has its own loop context
             globals: self.globals.clone(), // It needs to see all globals
             locals: Vec::new(),            // A fresh, empty list of locals for the new scope
@@ -293,7 +293,10 @@ impl<'a> Compiler<'a> {
 
         // The heap from the function compiler might have new objects (e.g. strings).
         // We must update the parent compiler's heap to reflect this.
-        self.heap = func_compiler.heap;
+        //self.heap = func_compiler.heap;
+
+        // ^ commented out because the heap is no longer cloned but mutably referenced
+        // so this should no longer be required
 
         let compiled_fn = crate::bytecode::Function {
             name: func.name.name.clone(),

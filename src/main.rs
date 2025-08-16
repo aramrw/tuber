@@ -1,5 +1,5 @@
 use miette::GraphicalTheme;
-use paperc::{lex, Compiler, DebugLvl, PaperParser, SourceContext, CLI, SOURCE_CONTEXT, VM}; // Updated imports
+use paperc::{CLI, Compiler, DebugLvl, heap::Heap, PaperParser, SOURCE_CONTEXT, SourceContext, VM, lex};
 use std::fs;
 
 fn main() -> miette::Result<()> {
@@ -32,7 +32,7 @@ fn main() -> miette::Result<()> {
     if let Some(lvl) = CLI.debug_lvl {
         match lvl {
             DebugLvl::Verbose => {
-                println!("--- TOKEN STREAM ---");
+                println!("\n--- TOKEN STREAM ---");
                 for (token, span) in &tokens {
                     println!("[{:?}] --> {:?} ", span.offset(), token);
                 }
@@ -43,12 +43,12 @@ fn main() -> miette::Result<()> {
 
     let mut parser = PaperParser::new(&tokens);
     let program = parser.parse_program()?;
-    //// e// println! ("Main: Program before compilation: {program:?}", program = program);
 
-    let compiler = Compiler::new(&input, &file_name_str);
-    let (function, heap) = compiler.compile(program)?;
+    let mut heap = Heap::default();
+    let compiler = Compiler::new(&input, &file_name_str, &mut heap);
+    let function = compiler.compile(program)?;
 
-    let mut vm = VM::new(function.into(), heap);
+    let mut vm = VM::new(function.into(), &mut heap);
     vm.run()?;
 
     Ok(())
