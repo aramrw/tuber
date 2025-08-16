@@ -27,8 +27,7 @@ pub use crate::parser::{Parser, ParserError};
 #[derive(ClapParser, Debug)]
 #[command(author, version, about, long_about = None)]
 pub struct PaperCompilerArgs {
-    /// Path to the .ppr file to lex
-    #[arg(short, long, default_value = "main.p")]
+    #[arg(short, long, default_value = "main.pax")]
     pub file: PathBuf,
     #[arg(value_enum)]
     pub debug_lvl: Option<DebugLvl>,
