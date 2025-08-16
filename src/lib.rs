@@ -14,6 +14,7 @@ mod heap;
 mod parser;
 mod vm;
 mod borrow_checker;
+mod ptr;
 
 pub use crate::bytecode::{Chunk, Opcode, Value};
 pub use crate::compiler::compile::Compiler;

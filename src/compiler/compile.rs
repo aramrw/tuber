@@ -111,7 +111,7 @@ pub enum SymbolLocation {
 pub enum BuiltinFunction {
     Log,
     TypeOf,
-    EnumConstructor
+    EnumConstructor,
 }
 
 #[derive(Clone, Debug)]
@@ -448,9 +448,29 @@ impl<'a> Compiler<'a> {
                 // Compile body in a new scope
                 self.begin_scope();
                 self.break_points.push(Vec::new());
-                for s in while_stmt.body {
-                    self.compile_statement(s)?;
+
+                // --- MODIFICATION START ---
+
+                // Process all but the last statement normally.
+                let body_len = while_stmt.body.len();
+                for (i, s) in while_stmt.body.into_iter().enumerate() {
+                    // If this is the last statement AND it's an expression,
+                    // compile it without the trailing Pop.
+                    if i == body_len - 1 {
+                        if let Statement::Expression(expr) = s {
+                            self.compile_expression(expr)?;
+                        } else {
+                            // Not an expression, so compile as a normal statement.
+                            self.compile_statement(s)?;
+                        }
+                    } else {
+                        // Not the last statement, compile normally.
+                        self.compile_statement(s)?;
+                    }
                 }
+
+                // --- MODIFICATION END ---
+
                 self.end_scope(span);
 
                 self.chunk.write_byte(Opcode::Jump as u8, span);
