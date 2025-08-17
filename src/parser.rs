@@ -1,6 +1,9 @@
 use logos::Logos;
 use miette::{NamedSource, SourceSpan};
 
+#[derive(Default)]
+pub struct IndentLevel(usize);
+
 use crate::SOURCE_CONTEXT;
 use crate::ast::{
     self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator,
@@ -34,7 +37,8 @@ fn unescape_string(s: &str) -> String {
 }
 
 #[derive(Logos, Debug, PartialEq, Clone)]
-#[logos(skip(r"//[^\n]*|[ \t]+"))]
+#[logos(skip(r"//[^
+]*|[ 	]+"))]
 pub enum LanguageToken {
     #[token("\n")]
     Newline,

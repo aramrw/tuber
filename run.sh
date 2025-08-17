@@ -1,1 +1,1 @@
-RUSTFLAGS="-Awarnings" cargo r --release; 
+RUSTFLAGS="-Awarnings" cargo r --release --;

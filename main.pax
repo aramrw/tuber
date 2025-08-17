@@ -4,5 +4,5 @@ let GLOBAL = "heap allocated string";
 	-> x + y;
 
 fn main():
-	add(10, 20);
+    add(10, 20);
 		

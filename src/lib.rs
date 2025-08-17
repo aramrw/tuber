@@ -8,13 +8,13 @@ use std::sync::LazyLock;
 use thiserror::Error;
 
 mod ast;
+mod borrow_checker;
 mod bytecode;
 mod compiler;
 pub mod heap;
 mod parser;
-mod vm;
-mod borrow_checker;
 mod ptr;
+mod vm;
 
 pub use crate::bytecode::{Chunk, Opcode, Value};
 pub use crate::compiler::compile::Compiler;
@@ -108,7 +108,18 @@ fn process_indentation(
 
         if token == LanguageToken::Newline {
             if line_has_tokens {
+                // --- THE FIX ---
+                // Before calculating the next indentation level, skip any
+                // subsequent blank lines. This prevents whitespace-only lines
+                // from generating spurious Indent/Dedent tokens.
+                while let Some((Ok(LanguageToken::Newline), _)) = lexer.peek() {
+                    lexer.next(); // Consume the blank line's newline token
+                }
+                // --- END FIX ---
+
                 let mut next_indent = 0;
+                // Now, `lexer.peek()` will see the first token of the next *non-empty*
+                // line, or None if we're at the end of the file.
                 if let Some((_, next_span)) = lexer.peek() {
                     let offset = next_span.start;
                     let line_start_offset = source[..offset].rfind('\n').map_or(0, |i| i + 1);
@@ -166,92 +177,6 @@ fn process_indentation(
 
     Ok(processed_tokens)
 }
-
-// /// Processes the raw token stream to handle newlines and indentation.
-// /// This function is responsible for inserting `Indent` and `Dedent` tokens.
-// fn process_indentation(
-//     lexer: Peekable<SpannedIter<PaperToken>>,
-//     source: &str,
-//     file_name: &str,
-// ) -> miette::Result<Vec<(PaperToken, SourceSpan)>, IndentationError> {
-//     let mut processed_tokens = Vec::new();
-//     let mut indent_stack: Vec<usize> = vec![0]; // Stack to keep track of indent levels
-//     let mut tokens = lexer.peekable();
-//
-//     while let Some((token_result, span)) = tokens.next() {
-//         if let Ok(PaperToken::Newline) = token_result {
-//             // Consume all consecutive newlines to handle blank lines.
-//             // The original `span` is kept to mark the position where indentation is decided.
-//             while let Some((Ok(PaperToken::Newline), _)) = tokens.peek() {
-//                 tokens.next();
-//             }
-//
-//             // If we've reached the end of the file, we're done with this loop iteration.
-//             if tokens.peek().is_none() {
-//                 break;
-//             }
-//
-//             // --- THE ROBUST FIX ---
-//             // We get the character offset of the *next* token to appear in the stream.
-//             let next_token_span = &tokens.peek().unwrap().1;
-//             let offset = next_token_span.start;
-//
-//             // Using the source string and the token's offset, we find the beginning of its line.
-//             // This is foolproof and does not rely on a separate, out-of-sync line counter.
-//             let line_start_offset = source[..offset].rfind('\n').map_or(0, |i| i + 1);
-//
-//             // The indentation is the number of whitespace characters from the line start
-//             // to the beginning of the next token.
-//             let current_indent = source[line_start_offset..offset]
-//                 .chars()
-//                 .take_while(|&c| c.is_whitespace())
-//                 .count();
-//
-//             let last_indent = *indent_stack.last().unwrap();
-//
-//             // We use the original newline's span for any new Indent/Dedent token,
-//             // as this is the logical point where the block structure changes.
-//             let new_span = (span.start, 1).into();
-//
-//             if current_indent > last_indent {
-//                 indent_stack.push(current_indent);
-//                 processed_tokens.push((PaperToken::Indent, new_span));
-//             } else if current_indent < last_indent {
-//                 while current_indent < *indent_stack.last().unwrap() {
-//                     indent_stack.pop();
-//                     processed_tokens.push((PaperToken::Dedent, new_span));
-//                 }
-//                 if current_indent != *indent_stack.last().unwrap() {
-//                     // This error now points precisely to the mis-indented whitespace
-//                     let error_span = (line_start_offset, current_indent).into();
-//                     return Err(IndentationError::InconsistentIndentation {
-//                         src: NamedSource::new(file_name, source.to_string()),
-//                         span: error_span,
-//                     });
-//                 }
-//             }
-//             // If indent is the same, do nothing.
-//         } else if let Ok(token) = token_result {
-//             processed_tokens.push((token.clone(), span.into()));
-//         } else {
-//             // Handle lexer errors (e.g., invalid tokens)
-//             // You can propagate the original LexerError here if needed
-//         }
-//     }
-//
-//     // At the end of the file, dedent all remaining blocks
-//     let final_span = if let Some((_, s)) = processed_tokens.last() {
-//         *s
-//     } else {
-//         (0, 0).into()
-//     };
-//     while indent_stack.len() > 1 {
-//         indent_stack.pop();
-//         processed_tokens.push((PaperToken::Dedent, final_span));
-//     }
-//
-//     Ok(processed_tokens)
-// }
 
 pub fn lex(input: &str, file_name: &str) -> miette::Result<Vec<(LanguageToken, SourceSpan)>> {
     let lexer = LanguageToken::lexer(input).spanned().peekable();
