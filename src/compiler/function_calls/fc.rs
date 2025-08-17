@@ -35,7 +35,7 @@ impl<'a> Compiler<'a> {
                         // gaurd clause
                         if fce.arguments.len() != 1 {
                             return Err(CompilerError::InvalidArgumentCount {
-                                name: "type_of".into(),
+                                name: "typeof".into(),
                                 expected: 1,
                                 got: fce.arguments.len(),
                                 span,
@@ -51,7 +51,7 @@ impl<'a> Compiler<'a> {
                     BuiltinFunction::EnumConstructor => {
                         if fce.arguments.len() != 1 {
                             return Err(CompilerError::InvalidArgumentCount {
-                                name: "type_of".into(),
+                                name: "typeof".into(),
                                 expected: 1,
                                 got: fce.arguments.len(),
                                 span,

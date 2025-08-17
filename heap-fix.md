@@ -53,7 +53,7 @@ impl<'a> Compiler<'a> {
     pub fn new(source: &'a str, file_name: &'a str) -> Self {
         let mut builtins = HashMap::default();
         builtins.insert("log".to_string(), BuiltinFunction::Log);
-        builtins.insert("type_of".to_string(), BuiltinFunction::TypeOf);
+        builtins.insert("typeof".to_string(), BuiltinFunction::TypeOf);
 
         Self {
             chunk: Chunk::new(),

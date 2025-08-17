@@ -45,7 +45,7 @@ pub enum CompilerError {
         name: String,
         #[source_code]
         src: NamedSource<String>,
-        #[label("Attempted to assign to an immutable variable here")]
+        #[label("Cannot assign to immutable variable '{name}'")]
         span: SourceSpan,
     },
 
@@ -137,7 +137,7 @@ impl<'a> Compiler<'a> {
     pub fn new(source: &'a str, file_name: &'a str, heap: &'a mut Heap) -> Self {
         let mut builtins = HashMap::default();
         builtins.insert("log".to_string(), BuiltinFunction::Log);
-        builtins.insert("type_of".to_string(), BuiltinFunction::TypeOf);
+        builtins.insert("typeof".to_string(), BuiltinFunction::TypeOf);
 
         // e// println! ("Compiler::new called. Initializing builtins: {builtins:?}");
 

@@ -4,6 +4,8 @@ let GLOBAL = "heap allocated string";
 	-> x + y;
 
 fn main():
-    let res = add(10, 20);
-    log(res);
+    let mut res = add(5, 5);
+	while res < 20:
+		res += 1;
+		log(res);
 		
