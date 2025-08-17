@@ -715,8 +715,8 @@ impl<'a> Compiler<'a> {
                     BinaryOperator::Geq => self.chunk.write_byte(Opcode::Geq as u8, op_span),
                 }
             }
-            Expression::NumberLiteral(n) => {
-                let idx = self.chunk.add_constant(Value::Number(n.value));
+            Expression::NumLiteral(n) => {
+                let idx = self.chunk.add_constant(Value::Num(n.value));
                 self.emit_constant(idx, n.span);
             }
             Expression::FunctionCall(function_call_expression) => {

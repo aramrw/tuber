@@ -72,7 +72,7 @@ impl<'a> VM<'a> {
         match value {
             Value::Null => "null".to_string(),
             Value::Bool(b) => b.to_string(),
-            Value::Number(n) => n.to_string(),
+            Value::Num(n) => n.to_string(),
             Value::Object(idx) => match &self.heap.objects[*idx] {
                 Object::String(s) => s.clone(),
                 Object::Function(f) => format!("<fn {}>", f.name),
@@ -573,8 +573,8 @@ impl<'a> VM<'a> {
                         })
                     })?;
                     match (a, b) {
-                        (Value::Number(a_n), Value::Number(b_n)) => {
-                            self.stack.push(Value::Number(a_n + b_n))
+                        (Value::Num(a_n), Value::Num(b_n)) => {
+                            self.stack.push(Value::Num(a_n + b_n))
                         }
                         (Value::Object(a_idx), Value::Object(b_idx)) => {
                             if let (Object::String(a_s), Object::String(b_s)) =
@@ -637,7 +637,7 @@ impl<'a> VM<'a> {
                     })?;
 
                     match (callee, index_val) {
-                        (Value::Object(s_idx), Value::Number(n)) => {
+                        (Value::Object(s_idx), Value::Num(n)) => {
                             if let Object::String(s) = &self.heap.objects[s_idx] {
                                 let idx = n as usize;
                                 if let Some(c) = s.chars().nth(idx) {
@@ -678,7 +678,7 @@ impl<'a> VM<'a> {
                 Opcode::Divide => self.binary_op(|a, b| a / b)?,
                 Opcode::Negate => {
                     let v = self.pop_number()?;
-                    self.stack.push(Value::Number(-v));
+                    self.stack.push(Value::Num(-v));
                 }
                 Opcode::Log => {
                     let arg_count = self.read_byte() as usize;
@@ -885,7 +885,7 @@ impl<'a> VM<'a> {
 
     fn pop_number(&mut self) -> Result<f64, RuntimeError> {
         match self.stack.pop() {
-            Some(Value::Number(n)) => Ok(n),
+            Some(Value::Num(n)) => Ok(n),
             _ => {
                 let (src, span) = self.get_context();
                 Err(self.error(RuntimeError::TypeError {
@@ -904,7 +904,7 @@ impl<'a> VM<'a> {
     {
         let b = self.pop_number()?;
         let a = self.pop_number()?;
-        self.stack.push(Value::Number(op(a, b)));
+        self.stack.push(Value::Num(op(a, b)));
         Ok(())
     }
 }

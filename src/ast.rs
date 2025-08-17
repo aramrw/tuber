@@ -162,7 +162,7 @@ pub struct Identifier {
 }
 
 #[derive(Debug, PartialEq, Clone)]
-pub struct NumberLiteral {
+pub struct NumLiteral {
     pub value: f64,
     pub span: SourceSpan,
 }
@@ -266,7 +266,7 @@ impl VectorLiteral {
 pub enum Expression {
     Binary(BinaryExpression),
     Identifier(Identifier),
-    NumberLiteral(NumberLiteral),
+    NumLiteral(NumLiteral),
     StringLiteral(StringLiteral),
     FunctionCall(FunctionCallExpression),
     Grouped(GroupedExpression),
@@ -282,7 +282,7 @@ impl Expression {
         match self {
             Expression::Binary(b) => b.span,
             Expression::Identifier(id) => id.span,
-            Expression::NumberLiteral(n) => n.span,
+            Expression::NumLiteral(n) => n.span,
             Expression::StringLiteral(s) => s.span,
             Expression::FunctionCall(fc) => fc.span,
             Expression::Grouped(g) => g.span,

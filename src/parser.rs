@@ -8,7 +8,7 @@ use crate::SOURCE_CONTEXT;
 use crate::ast::{
     self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator,
     BreakStatement, Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement,
-    IndexExpression, LetStatement, LoopStatement, NumberLiteral, Program, ReturnStatement,
+    IndexExpression, LetStatement, LoopStatement, NumLiteral, Program, ReturnStatement,
     Statement, StringLiteral, Type, WhileStatement,
 };
 
@@ -127,7 +127,7 @@ pub enum LanguageToken {
     String(String),
 
     #[regex(r"[0-9]+(\.[0-9]+)?", |lex| lex.slice().parse().ok())]
-    Number(f64),
+    Num(f64),
 
     #[regex("[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
     Ident(String),
@@ -1012,8 +1012,8 @@ impl<'a> Parser<'a> {
         let tok = cur.0.clone();
         let span = cur.1;
         match tok {
-            LanguageToken::Number(n) => {
-                Ok(Expression::NumberLiteral(NumberLiteral { value: n, span }))
+            LanguageToken::Num(n) => {
+                Ok(Expression::NumLiteral(NumLiteral { value: n, span }))
             }
             LanguageToken::Ident(s) => Ok(Expression::Identifier(Identifier { name: s, span })),
             LanguageToken::String(s) => {
