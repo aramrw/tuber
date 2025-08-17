@@ -1,8 +1,9 @@
 let GLOBAL = "heap allocated string";
 
-<number> fn add(x: number, y: number): 
+<num> fn add(x: num, y: num): 
 	-> x + y;
 
 fn main():
-    add(10, 20);
+    let res = add(10, 20);
+    log(res);
 		
