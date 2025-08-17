@@ -216,6 +216,40 @@ pub struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
+    fn parse_block(&mut self) -> miette::Result<Vec<ast::Statement>, ParserError> {
+        if self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::Indent)
+        {
+            // CASE 1: A standard, multi-line indented block.
+            self.expect(LanguageToken::Indent)?;
+            let mut statements = Vec::new();
+            while !self
+                .peek()
+                .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
+            {
+                statements.push(self.parse_statement()?);
+            }
+            self.expect(LanguageToken::Dedent)?; // CRUCIAL: Consume the closing Dedent.
+            Ok(statements)
+        } else if self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::Newline)
+        {
+            // CASE 2: A newline after a ':', but no indentation. This is an error.
+            let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline for error reporting.
+            Err(ParserError::IndentationError {
+                message: "Expected an indented block.".to_string(),
+                help_message: "The line following a ':' must be indented.".to_string(),
+                src: create_named_source(),
+                span,
+            })
+        } else {
+            // CASE 3: A single statement on the same line as the ':'.
+            Ok(vec![self.parse_statement()?])
+        }
+    }
+
     fn parse_unary_expression(&mut self) -> miette::Result<Expression, ParserError> {
         if self
             .peek()
@@ -311,35 +345,6 @@ impl<'a> Parser<'a> {
 
     fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {
         match self.peek() {
-            Some((LanguageToken::Indent, _)) => {
-                let (_, token_span) = self.expect(LanguageToken::Indent)?;
-
-                let source_context_guard = SOURCE_CONTEXT.read();
-                let source_str = &source_context_guard.as_ref().unwrap().source; // Access the source string directly
-
-                // Calculate the line start offset
-                let line_start_offset = source_str[..token_span.offset()]
-                    .rfind('\n')
-                    .map_or(0, |i| i + 1);
-
-                // Calculate the length of leading whitespace
-                let line_content = &source_str[line_start_offset..]; // From line start to end of source
-                let leading_whitespace_len = line_content
-                    .chars()
-                    .take_while(|c| c.is_whitespace())
-                    .count();
-
-                // Create the correct span
-                let correct_span = SourceSpan::from((line_start_offset, leading_whitespace_len));
-
-                return Err(ParserError::IndentationError {
-                    message: "Too much indentation.".to_string(),
-                    help_message: "This line is over-indented. Remove some indentation."
-                        .to_string(),
-                    src: create_named_source(), // Still need to pass NamedSource
-                    span: correct_span,
-                });
-            }
             Some((LanguageToken::Lt, _)) => {
                 // A function starting with `<type>` (has a return type)
                 Ok(Statement::Function(self.parse_function_statement()?))
@@ -438,26 +443,7 @@ impl<'a> Parser<'a> {
     // parses both single-line statements and indented blocks.
     fn parse_function_body(&mut self) -> miette::Result<Vec<ast::Statement>, ParserError> {
         self.expect(LanguageToken::Colon)?;
-
-        if self
-            .peek()
-            .map_or(false, |(t, _)| *t == LanguageToken::Indent)
-        {
-            // Multi-line block
-            self.expect(LanguageToken::Indent)?;
-            let mut statements = Vec::new();
-            while !self
-                .peek()
-                .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
-            {
-                statements.push(self.parse_statement()?);
-            }
-            self.expect(LanguageToken::Dedent)?;
-            Ok(statements)
-        } else {
-            // Single-line statement
-            Ok(vec![self.parse_statement()?])
-        }
+        self.parse_block() // Just delegate to the robust block parser.
     }
 
     // This function handles the `(...)` part of a function signature, including
