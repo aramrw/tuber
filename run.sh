@@ -1,1 +1,1 @@
-RUSTFLAGS="-Awarnings" cargo build --release; ./target/release/paperc -f main.p
+RUSTFLAGS="-Awarnings" cargo r --release; 

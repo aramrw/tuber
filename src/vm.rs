@@ -83,6 +83,13 @@ impl<'a> VM<'a> {
                         self.format_value(&instance.payload)
                     )
                 }
+                Object::Vector(elements) => {
+                    let formatted_elements: Vec<String> = elements
+                        .iter()
+                        .map(|val| self.format_value(val))
+                        .collect();
+                    format!("[{}]", formatted_elements.join(", "))
+                }
             },
         }
     }
@@ -831,6 +838,25 @@ impl<'a> VM<'a> {
                     let new_obj = Object::String(type_name.to_string());
                     let new_obj_idx = self.heap.add_object(new_obj);
                     self.stack.push(Value::Object(new_obj_idx));
+                }
+                Opcode::BuildVector => {
+                    let num_elements = self.read_byte() as usize;
+                    let mut elements = Vec::with_capacity(num_elements);
+                    for _ in 0..num_elements {
+                        elements.push(self.stack.pop().ok_or_else(|| {
+                            let (src, span) = self.get_context();
+                            self.error(RuntimeError::GeneralError {
+                                message: "Stack underflow building vector".into(),
+                                src,
+                                span,
+                            })
+                        })?);
+                    }
+                    elements.reverse(); // Elements were popped in reverse order
+
+                    let new_vector_obj = Object::Vector(elements);
+                    let obj_idx = self.heap.add_object(new_vector_obj);
+                    self.stack.push(Value::Object(obj_idx));
                 }
             }
         }

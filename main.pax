@@ -1,7 +1,8 @@
 let GLOBAL = "heap allocated string";
 
+<number> fn add(x: number, y: number): 
+	-> x + y;
+
 fn main():
-	log(GLOBAL);
-	let mut c = 0;
-	while c < 1000000:
-		c += 1;	
+	add(10, 20);
+		

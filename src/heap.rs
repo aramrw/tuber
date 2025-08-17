@@ -12,6 +12,7 @@ pub enum Object {
     String(String),
     Function(Box<Function>),
     Enum(EnumInstance),
+    Vector(Vec<crate::bytecode::Value>),
 }
 
 impl Heap {

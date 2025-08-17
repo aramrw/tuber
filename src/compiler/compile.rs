@@ -1,9 +1,9 @@
-use crate::{bytecode, CLI};
 use crate::bytecode::{Chunk, Opcode, Value};
 use crate::heap::Heap;
+use crate::{CLI, bytecode};
 use crate::{DebugLvl, ast::*, heap};
 use miette::{Diagnostic, NamedSource, SourceSpan};
-use rapidhash::fast::{RapidHashMap as HashMap, RapidHashSet as HashSet};
+use rapidhash::fast::RapidHashMap as HashMap;
 use thiserror::Error;
 
 #[derive(Error, Debug, Diagnostic)]
@@ -271,7 +271,7 @@ impl<'a> Compiler<'a> {
 
         // Add parameters as the first locals in the function's scope
         for p in &func.parameters {
-            func_compiler.add_local(p.name.clone(), p.span, false)?;
+            func_compiler.add_local(p.name.name.clone(), p.span, false)?;
         }
 
         // Compile the statements of the body
@@ -622,6 +622,34 @@ impl<'a> Compiler<'a> {
                 // Finally, emit the opcode to perform the lookup
                 self.chunk.write_byte(Opcode::Index as u8, index_expr.span);
             }
+            Expression::Vector(a) => {
+                let num_elements = a.elements.len();
+                let span = a.span;
+
+                for element in a.elements {
+                    self.compile_expression(element)?;
+                }
+
+                self.emit_byte_or_u16_opcode(
+                    Opcode::BuildVector,
+                    Opcode::BuildVector,
+                    num_elements,
+                    span,
+                );
+            }
+            Expression::Path(path_expr) => {
+                // A Path expression like `user::new` is almost always immediately
+                // followed by `(...)` to become a function call. The parser handles
+                // wrapping the `Path` inside a `FunctionCall` expression.
+                //
+                // If the compiler sees a "raw" Path, it means we have code like:
+                // let my_func = user::new;
+                //
+                // This is for treating functions as first-class values.
+                // We haven't implemented that yet, so for now, this is an error.
+                // We'll throw a temporary `todo!()` to make the code compile.
+                todo!("First-class functions (raw path expressions) are not yet implemented");
+            },
             Expression::Identifier(id) => {
                 let (location, _) = self.resolve_symbol(&id.name).ok_or_else(|| {
                     CompilerError::UndefinedVariable {

@@ -1,4 +1,4 @@
-use std::{cmp::Ordering, fmt, hash::Hasher, sync::Arc};
+use std::{cmp::Ordering, fmt, sync::Arc};
 
 use parking_lot::{ArcRwLockReadGuard, ArcRwLockWriteGuard, RawRwLock, RwLock};
 use serde::{Deserialize, Serialize};

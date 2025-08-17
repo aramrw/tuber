@@ -37,6 +37,7 @@ pub enum Opcode {
     Index,
     TypeOf,
     BuildEnum,
+    BuildVector,
 }
 
 // And this is the struct we let rustc optimize.

@@ -6,7 +6,7 @@ use crate::ast::{
     self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator,
     BreakStatement, Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement,
     IndexExpression, LetStatement, LoopStatement, NumberLiteral, Program, ReturnStatement,
-    Statement, StringLiteral, WhileStatement,
+    Statement, StringLiteral, Type, WhileStatement,
 };
 
 fn unescape_string(s: &str) -> String {
@@ -41,6 +41,12 @@ pub enum LanguageToken {
 
     Indent,
     Dedent,
+
+    #[token("obj")]
+    Obj,
+
+    #[token("::")]
+    DoubleColon,
 
     #[token("[")]
     LeftBracket,
@@ -211,7 +217,10 @@ pub struct Parser<'a> {
 
 impl<'a> Parser<'a> {
     fn parse_unary_expression(&mut self) -> miette::Result<Expression, ParserError> {
-        if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Bang) {
+        if self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::Bang)
+        {
             // We've confirmed the token is '!', so it's safe to unwrap.
             let (_, op_span) = self.advance().unwrap();
             let op_span = *op_span; // Copy the span value to drop the borrow.
@@ -236,16 +245,25 @@ impl<'a> Parser<'a> {
         let condition = self.parse_expression()?;
         self.expect(LanguageToken::Colon)?;
 
-        let body = if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Indent) {
+        let body = if self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::Indent)
+        {
             // Multi-line block
             self.expect(LanguageToken::Indent)?;
             let mut statements = Vec::new();
-            while !self.peek().map_or(true, |(t, _)| *t == LanguageToken::Dedent) {
+            while !self
+                .peek()
+                .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
+            {
                 statements.push(self.parse_statement()?);
             }
             let (_, _dedent_span) = self.expect(LanguageToken::Dedent)?;
             statements
-        } else if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Newline) {
+        } else if self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::Newline)
+        {
             // If there's a newline but no indent, it's an indentation error
             let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline
             return Err(ParserError::IndentationError {
@@ -272,7 +290,7 @@ impl<'a> Parser<'a> {
         Self { tokens, current: 0 }
     }
 
-        pub fn parse_program(&mut self) -> miette::Result<Program, ParserError> {
+    pub fn parse_program(&mut self) -> miette::Result<Program, ParserError> {
         let mut statements = Vec::new();
         while !self.is_at_end() {
             // e// println! ("Parser: parse_program loop. Peeking: {peek_token:?}", peek_token = self.peek());
@@ -292,7 +310,6 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {
-        // // println! ("!!! Parsing statement, next token is {:?}", self.peek());
         match self.peek() {
             Some((LanguageToken::Indent, _)) => {
                 let (_, token_span) = self.expect(LanguageToken::Indent)?;
@@ -301,24 +318,38 @@ impl<'a> Parser<'a> {
                 let source_str = &source_context_guard.as_ref().unwrap().source; // Access the source string directly
 
                 // Calculate the line start offset
-                let line_start_offset = source_str[..token_span.offset()].rfind('\n').map_or(0, |i| i + 1);
+                let line_start_offset = source_str[..token_span.offset()]
+                    .rfind('\n')
+                    .map_or(0, |i| i + 1);
 
                 // Calculate the length of leading whitespace
                 let line_content = &source_str[line_start_offset..]; // From line start to end of source
-                let leading_whitespace_len = line_content.chars().take_while(|c| c.is_whitespace()).count();
+                let leading_whitespace_len = line_content
+                    .chars()
+                    .take_while(|c| c.is_whitespace())
+                    .count();
 
                 // Create the correct span
                 let correct_span = SourceSpan::from((line_start_offset, leading_whitespace_len));
 
                 return Err(ParserError::IndentationError {
                     message: "Too much indentation.".to_string(),
-                    help_message: "This line is over-indented. Remove some indentation.".to_string(),
+                    help_message: "This line is over-indented. Remove some indentation."
+                        .to_string(),
                     src: create_named_source(), // Still need to pass NamedSource
                     span: correct_span,
                 });
             }
-            Some((LanguageToken::Fn, _)) => Ok(Statement::Function(self.parse_function_statement()?)),
-            Some((LanguageToken::Return, _)) => Ok(Statement::Return(self.parse_return_statement()?)),
+            Some((LanguageToken::Lt, _)) => {
+                // A function starting with `<type>` (has a return type)
+                Ok(Statement::Function(self.parse_function_statement()?))
+            }
+            Some((LanguageToken::Fn, _)) => {
+                Ok(Statement::Function(self.parse_function_statement()?))
+            }
+            Some((LanguageToken::Return, _)) => {
+                Ok(Statement::Return(self.parse_return_statement()?))
+            }
             Some((LanguageToken::Break, _)) => Ok(Statement::Break(self.parse_break_statement()?)),
             Some((LanguageToken::Let, _)) => Ok(Statement::Let(self.parse_let_statement()?)),
             Some((LanguageToken::If, _)) => Ok(Statement::If(self.parse_if_statement()?)),
@@ -326,7 +357,8 @@ impl<'a> Parser<'a> {
             Some((LanguageToken::Loop, _)) => Ok(Statement::Loop(self.parse_loop_statement()?)),
             Some((LanguageToken::Ident(_), _)) => {
                 if let Some((next_tok, _)) = self.tokens.get(self.current + 1) {
-                    if *next_tok == LanguageToken::Assign || *next_tok == LanguageToken::PlusAssign {
+                    if *next_tok == LanguageToken::Assign || *next_tok == LanguageToken::PlusAssign
+                    {
                         let (ident_tok, ident_span) = self.advance().cloned().unwrap();
                         let name = match ident_tok {
                             LanguageToken::Ident(s) => s.clone(),
@@ -353,10 +385,136 @@ impl<'a> Parser<'a> {
         }
     }
 
+    // This function handles everything *before* the `fn` keyword. It loops to
+    // allow for multiple prefixes, like `<self> <user>`.
+    fn parse_function_prefixes(
+        &mut self,
+    ) -> miette::Result<(ast::FunctionKind, Option<ast::Type>, Option<SourceSpan>), ParserError>
+    {
+        let mut kind = ast::FunctionKind::Normal;
+        let mut return_type = None;
+        let mut start_span: Option<SourceSpan> = None;
+
+        loop {
+            if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Lt) {
+                if start_span.is_none() {
+                    start_span = Some(self.peek().unwrap().1);
+                }
+
+                // Look ahead to see if this is `<self>` or a type annotation.
+                if let Some((LanguageToken::Ident(s), _)) = self.tokens.get(self.current + 1) {
+                    if s == "self" {
+                        // It's a method prefix.
+                        self.advance(); // consume '<'
+                        self.advance(); // consume 'self'
+                        self.expect(LanguageToken::Gt)?; // consume '>'
+                        kind = ast::FunctionKind::Method;
+                        continue; // Loop again for a possible return type.
+                    }
+                }
+
+                // If it wasn't `<self>`, it must be a return type prefix.
+                self.advance(); // consume '<'
+                let (type_name_tok, type_name_span) = self.expect_identifier()?;
+                let type_ident = Identifier {
+                    name: match type_name_tok {
+                        LanguageToken::Ident(s) => s,
+                        _ => unreachable!(),
+                    },
+                    span: type_name_span,
+                };
+                self.expect(LanguageToken::Gt)?; // consume '>'
+                return_type = Some(ast::Type::Identifier(type_ident));
+            } else {
+                // No more prefixes found.
+                break;
+            }
+        }
+
+        Ok((kind, return_type, start_span))
+    }
+
+    // This function handles everything after the function signature's `:`. It correctly
+    // parses both single-line statements and indented blocks.
+    fn parse_function_body(&mut self) -> miette::Result<Vec<ast::Statement>, ParserError> {
+        self.expect(LanguageToken::Colon)?;
+
+        if self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::Indent)
+        {
+            // Multi-line block
+            self.expect(LanguageToken::Indent)?;
+            let mut statements = Vec::new();
+            while !self
+                .peek()
+                .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
+            {
+                statements.push(self.parse_statement()?);
+            }
+            self.expect(LanguageToken::Dedent)?;
+            Ok(statements)
+        } else {
+            // Single-line statement
+            Ok(vec![self.parse_statement()?])
+        }
+    }
+
+    // This function handles the `(...)` part of a function signature, including
+    // parsing the name and type for each parameter.
+    fn parse_function_parameters(&mut self) -> miette::Result<Vec<ast::Parameter>, ParserError> {
+        self.expect(LanguageToken::LeftParenthesis)?;
+        let mut parameters = Vec::new();
+
+        if !self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::RightParenthesis)
+        {
+            loop {
+                let (param_tok, param_span) = self.expect_identifier()?;
+                let param_name = Identifier {
+                    name: match param_tok {
+                        LanguageToken::Ident(s) => s,
+                        _ => unreachable!(),
+                    },
+                    span: param_span,
+                };
+
+                // Each parameter must have a type annotation (e.g., `: number`).
+                let type_annotation = self.parse_type_annotation()?;
+
+                parameters.push(ast::Parameter {
+                    name: param_name,
+                    type_annotation,
+                    span: combine_spans(param_span, self.current_span()), // Approximate span
+                });
+
+                if !self
+                    .peek()
+                    .map_or(false, |(t, _)| *t == LanguageToken::Comma)
+                {
+                    break;
+                }
+                self.expect(LanguageToken::Comma)?;
+            }
+        }
+
+        self.expect(LanguageToken::RightParenthesis)?;
+        Ok(parameters)
+    }
+
+    // --- The Conductor ---
+    // This is the main entry point for parsing a function. Its only job is to
+    // call the specialized worker functions in the correct order and assemble
+    // the final AST node.
     fn parse_function_statement(
         &mut self,
     ) -> miette::Result<ast::FunctionDeclarationStatement, ParserError> {
-        let (_, start_span) = self.expect(LanguageToken::Fn)?;
+        // 1. Parse all optional prefixes (<self>, <type>) that come before "fn".
+        let (kind, return_type, prefix_span) = self.parse_function_prefixes()?;
+
+        // 2. Parse the mandatory core signature: "fn", name, and parameters.
+        let (_, fn_span) = self.expect(LanguageToken::Fn)?;
         let (name_tok, name_span) = self.expect_identifier()?;
         let name = Identifier {
             name: match name_tok {
@@ -365,62 +523,21 @@ impl<'a> Parser<'a> {
             },
             span: name_span,
         };
+        let parameters = self.parse_function_parameters()?;
 
-        self.expect(LanguageToken::LeftParenthesis)?;
-        let mut parameters = Vec::new();
-        if !self
-            .peek()
-            .map_or(false, |(t, _)| *t == LanguageToken::RightParenthesis)
-        {
-            loop {
-                let (param_tok, param_span) = self.expect_identifier()?;
-                parameters.push(Identifier {
-                    name: match param_tok {
-                        LanguageToken::Ident(s) => s,
-                        _ => unreachable!(),
-                    },
-                    span: param_span,
-                });
-                if !self.peek().map_or(false, |(t, _)| *t == LanguageToken::Comma) {
-                    break;
-                }
-                self.expect(LanguageToken::Comma)?;
-            }
-        }
-        self.expect(LanguageToken::RightParenthesis)?;
-        self.expect(LanguageToken::Colon)?;
+        // 3. Parse the function body.
+        let body = self.parse_function_body()?;
 
-        let body = if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Indent) {
-            // Multi-line block
-            self.expect(LanguageToken::Indent)?;
-            let mut statements = Vec::new();
-            while !self.peek().map_or(true, |(t, _)| *t == LanguageToken::Dedent) {
-                // e// println! ("Parser: Inside function body loop. Peeking: {peek_token:?}", peek_token = self.peek());
-                statements.push(self.parse_statement()?);
-                // e// println! ("Parser: After parsing statement. Current token: {current_token:?}", current_token = self.tokens.get(self.current));
-            }
-            let (_, _dedent_span) = self.expect(LanguageToken::Dedent)?;
-            statements
-        } else if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Newline) {
-            // If there's a newline but no indent, it's an indentation error
-            let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline
-            return Err(ParserError::IndentationError {
-                message: "Expected an indented block after function declaration.".to_string(),
-                help_message: "Blocks of code (like function bodies) must be indented.".to_string(),
-                src: create_named_source(),
-                span,
-            });
-        } else {
-            // If it's not an indent and not a newline, it's a single-line statement
-            vec![self.parse_statement()?]
-        };
-
+        // 4. Assemble the final AST node and calculate its total span.
+        let start_span = prefix_span.unwrap_or(fn_span);
         let end_span = body.last().map_or(start_span, |s| s.span());
 
         Ok(ast::FunctionDeclarationStatement {
+            kind,
             name,
             parameters,
             body,
+            return_type,
             span: combine_spans(start_span, end_span),
         })
     }
@@ -445,16 +562,25 @@ impl<'a> Parser<'a> {
         let (_, loop_span) = self.expect(LanguageToken::Loop)?;
         self.expect(LanguageToken::Colon)?;
 
-        let body = if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Indent) {
+        let body = if self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::Indent)
+        {
             // Multi-line block
             self.expect(LanguageToken::Indent)?;
             let mut statements = Vec::new();
-            while !self.peek().map_or(true, |(t, _)| *t == LanguageToken::Dedent) {
+            while !self
+                .peek()
+                .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
+            {
                 statements.push(self.parse_statement()?);
             }
             let (_, _dedent_span) = self.expect(LanguageToken::Dedent)?;
             statements
-        } else if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Newline) {
+        } else if self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::Newline)
+        {
             // If there's a newline but no indent, it's an indentation error
             let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline
             return Err(ParserError::IndentationError {
@@ -495,6 +621,15 @@ impl<'a> Parser<'a> {
             name,
             span: name_span,
         };
+
+        let type_annotation = match self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::Colon)
+        {
+            true => Some(self.parse_type_annotation()?),
+            false => None,
+        };
+
         self.expect(LanguageToken::Assign)?;
         let value = self.parse_expression()?;
 
@@ -518,10 +653,12 @@ impl<'a> Parser<'a> {
             value,
             span: combine_spans(let_span, *semi_span),
             mutable,
+            type_annotation,
         })
     }
 
-    fn expect(
+    /// consume an expect token or error
+    pub fn expect(
         &mut self,
         expected: LanguageToken,
     ) -> miette::Result<(LanguageToken, SourceSpan), ParserError> {
@@ -622,16 +759,25 @@ impl<'a> Parser<'a> {
         let condition = self.parse_expression()?;
         self.expect(LanguageToken::Colon)?;
 
-        let then_branch = if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Indent) {
+        let then_branch = if self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::Indent)
+        {
             // Multi-line block
             self.expect(LanguageToken::Indent)?;
             let mut statements = Vec::new();
-            while !self.peek().map_or(true, |(t, _)| *t == LanguageToken::Dedent) {
+            while !self
+                .peek()
+                .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
+            {
                 statements.push(self.parse_statement()?);
             }
             let (_, _dedent_span) = self.expect(LanguageToken::Dedent)?;
             statements
-        } else if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Newline) {
+        } else if self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::Newline)
+        {
             // If there's a newline but no indent, it's an indentation error
             let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline
             return Err(ParserError::IndentationError {
@@ -646,25 +792,38 @@ impl<'a> Parser<'a> {
         };
 
         let mut end_span = then_branch.last().unwrap().span();
-        let else_branch = if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Else) {
+        let else_branch = if self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::Else)
+        {
             self.advance(); // consume 'else'
             self.expect(LanguageToken::Colon)?;
 
-            let else_statements = if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Indent) {
+            let else_statements = if self
+                .peek()
+                .map_or(false, |(t, _)| *t == LanguageToken::Indent)
+            {
                 // Multi-line else block
                 self.expect(LanguageToken::Indent)?;
                 let mut statements = Vec::new();
-                while !self.peek().map_or(true, |(t, _)| *t == LanguageToken::Dedent) {
+                while !self
+                    .peek()
+                    .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
+                {
                     statements.push(self.parse_statement()?);
                 }
                 let (_, _dedent_span) = self.expect(LanguageToken::Dedent)?;
                 statements
-            } else if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Newline) {
+            } else if self
+                .peek()
+                .map_or(false, |(t, _)| *t == LanguageToken::Newline)
+            {
                 // If there's a newline but no indent, it's an indentation error
                 let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline
                 return Err(ParserError::IndentationError {
                     message: "Expected an indented block after 'else' keyword.".to_string(),
-                    help_message: "Blocks of code (like else statements) must be indented.".to_string(),
+                    help_message: "Blocks of code (like else statements) must be indented."
+                        .to_string(),
                     src: create_named_source(),
                     span,
                 });
@@ -686,7 +845,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_expression(&mut self) -> miette::Result<Expression, ParserError> {
+    pub fn parse_expression(&mut self) -> miette::Result<Expression, ParserError> {
         self.parse_equality_expression()
     }
 
@@ -817,7 +976,10 @@ impl<'a> Parser<'a> {
         {
             loop {
                 args.push(self.parse_expression()?);
-                if !self.peek().map_or(false, |(t, _)| *t == LanguageToken::Comma) {
+                if !self
+                    .peek()
+                    .map_or(false, |(t, _)| *t == LanguageToken::Comma)
+                {
                     break;
                 }
                 self.expect(LanguageToken::Comma)?;
@@ -832,6 +994,20 @@ impl<'a> Parser<'a> {
             arguments: args,
             span,
         }))
+    }
+
+    fn parse_type_annotation(&mut self) -> miette::Result<Type, ParserError> {
+        self.expect(LanguageToken::Colon)?;
+        let (name_tok, name_span) = self.expect_identifier()?;
+        let type_name = match name_tok {
+            LanguageToken::Ident(s) => s,
+            _ => unreachable!(),
+        };
+        let identifier = Identifier {
+            name: type_name,
+            span: name_span,
+        };
+        Ok(Type::Identifier(identifier))
     }
 
     fn parse_primary_expression(&mut self) -> miette::Result<Expression, ParserError> {
@@ -861,6 +1037,13 @@ impl<'a> Parser<'a> {
                 value: false,
                 span,
             })),
+            LanguageToken::LeftBracket => {
+                // We have to "put back" the token we just consumed
+                // because the helper function expects to consume it.
+                // A slightly better design would have this function peek first.
+                self.current -= 1;
+                ast::VectorLiteral::parse(self)
+            }
             LanguageToken::LeftParenthesis => {
                 let expr = self.parse_expression()?;
                 let (_, end_span) = self.expect(LanguageToken::RightParenthesis)?;
@@ -895,27 +1078,90 @@ impl<'a> Parser<'a> {
         }))
     }
 
+    // This function is only called when we've already seen an expression
+    // and the *next* token is '::'.
+    fn finish_path_expression(
+        &mut self,
+        callee: Expression,
+    ) -> miette::Result<Expression, ParserError> {
+        // The expression on the left of '::' MUST be a simple identifier.
+        // For example, `(1+2)::member` is invalid.
+        let base = match callee {
+            Expression::Identifier(id) => id,
+            _ => {
+                // We can create a more specific error for this later.
+                // For now, we can say we found an unexpected token where the '::' is.
+                return Err(ParserError::UnexpectedToken {
+                    found: LanguageToken::DoubleColon, // The token that triggered this error
+                    expected: None,
+                    expected_msg:
+                        "Expected a field or method call, not '::' after this expression."
+                            .to_string(),
+                    span: self.peek().unwrap().1, // The span of the '::'
+                    src: create_named_source(),
+                });
+            }
+        };
+
+        // We know the next token is '::', so consume it.
+        self.expect(LanguageToken::DoubleColon)?;
+
+        // Parse the identifier on the right side of the '::'.
+        let (member_tok, member_span) = self.expect_identifier()?;
+        let member_name = match member_tok {
+            LanguageToken::Ident(s) => s,
+            _ => unreachable!(), // expect_identifier guarantees this.
+        };
+        let member = Identifier {
+            name: member_name,
+            span: member_span,
+        };
+
+        // Combine the spans for accurate error reporting later.
+        let final_span = combine_spans(base.span, member.span);
+
+        // Construct and return the new, more complex PathExpression.
+        Ok(Expression::Path(ast::PathExpression {
+            base,
+            member,
+            span: final_span,
+        }))
+    }
+
     fn parse_left_expression(&mut self) -> miette::Result<Expression, ParserError> {
+        // 1. Get the initial part of the expression (a variable, a number, etc.)
         let mut expr = self.parse_primary_expression()?;
+
+        // 2. Loop to see if we need to build on top of it.
         loop {
-            if self
-                .peek()
-                .map_or(false, |(t, _)| *t == LanguageToken::LeftParenthesis)
-            {
-                expr = self.finish_call_expression(expr)?;
-            } else if self
-                .peek()
-                .map_or(false, |(t, _)| *t == LanguageToken::LeftBracket)
-            {
-                expr = self.finish_index_expression(expr)?;
+            // Peek at the next token without consuming it.
+            if let Some((next_token, _)) = self.peek() {
+                match next_token {
+                    LanguageToken::LeftParenthesis => {
+                        // It's a function call. Let the worker handle it.
+                        expr = self.finish_call_expression(expr)?;
+                    }
+                    LanguageToken::LeftBracket => {
+                        // It's an index operation.
+                        expr = self.finish_index_expression(expr)?;
+                    }
+                    LanguageToken::DoubleColon => {
+                        // It's a path. Our new worker will take over.
+                        expr = self.finish_path_expression(expr)?;
+                    }
+                    // If it's none of the above, this expression is complete.
+                    _ => break,
+                }
             } else {
+                // End of tokens.
                 break;
             }
         }
+
         Ok(expr)
     }
 
-    fn peek(&self) -> Option<&(LanguageToken, SourceSpan)> {
+    pub fn peek(&self) -> Option<&(LanguageToken, SourceSpan)> {
         self.tokens.get(self.current)
     }
 
@@ -941,7 +1187,7 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn combine_spans(span1: SourceSpan, span2: SourceSpan) -> SourceSpan {
+pub fn combine_spans(span1: SourceSpan, span2: SourceSpan) -> SourceSpan {
     let start = span1.offset();
     let end = span2.offset() + span2.len();
     SourceSpan::from((start, end - start))

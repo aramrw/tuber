@@ -1,17 +1,24 @@
 use miette::SourceSpan;
 
+use crate::{
+    Parser, ParserError,
+    parser::{LanguageToken, combine_spans},
+};
+
 #[derive(Debug, PartialEq, Clone)]
 pub struct Program {
     pub statements: Vec<Statement>,
 }
 
+// We need a new struct for parameters that include types
 #[derive(Debug, PartialEq, Clone)]
-pub struct FunctionDeclarationStatement {
+pub struct Parameter {
     pub name: Identifier,
-    pub parameters: Vec<Identifier>,
-    pub body: Vec<Statement>,
+    pub type_annotation: Type,
     pub span: SourceSpan,
 }
+
+
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct LoopStatement {
@@ -32,11 +39,49 @@ pub struct ReturnStatement {
 }
 
 #[derive(Debug, PartialEq, Clone)]
+pub struct FieldDeclaration {
+    pub name: Identifier,
+    pub type_annotation: Type,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub enum FunctionKind {
+    Normal,
+    Method,
+    EntryPoint,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct FunctionDeclarationStatement {
+    pub kind: FunctionKind,
+    pub name: Identifier,
+    pub parameters: Vec<Parameter>,
+    pub body: Vec<Statement>,
+    pub span: SourceSpan,
+    pub return_type: Option<Type> 
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct PathExpression {
+    pub base: Identifier,       
+    pub member: Identifier,     
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct ObjectDeclarationStatement {
+    pub name: Identifier,
+    pub fields: Vec<FieldDeclaration>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
 pub struct LetStatement {
     pub name: Identifier,
     pub value: Expression,
     pub span: SourceSpan,
     pub mutable: bool,
+    pub type_annotation: Option<Type>,
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -181,6 +226,43 @@ pub struct IndexExpression {
 }
 
 #[derive(Debug, PartialEq, Clone)]
+pub enum Type {
+    Identifier(Identifier),
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct VectorLiteral {
+    pub elements: Vec<Expression>,
+    pub span: SourceSpan,
+}
+impl VectorLiteral {
+    pub fn parse(p: &mut Parser) -> miette::Result<Expression, ParserError> {
+        let (_, start_bracket) = p.expect(LanguageToken::LeftBracket)?;
+        let mut elements = Vec::new();
+
+        if !p
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::RightBracket)
+        {
+            loop {
+                elements.push(p.parse_expression()?);
+                // if its not a comma break the loop
+                if !p.peek().map_or(false, |(t, _)| *t == LanguageToken::Comma) {
+                    break;
+                }
+
+                p.expect(LanguageToken::Comma)?;
+            }
+        }
+
+        let (_, end_bracket) = p.expect(LanguageToken::RightBracket)?;
+        let span = combine_spans(start_bracket, end_bracket);
+
+        Ok(Expression::Vector(VectorLiteral { elements, span }))
+    }
+}
+
+#[derive(Debug, PartialEq, Clone)]
 pub enum Expression {
     Binary(BinaryExpression),
     Identifier(Identifier),
@@ -191,6 +273,8 @@ pub enum Expression {
     BoolLiteral(BoolLiteral),
     Unary(UnaryExpression),
     Index(IndexExpression),
+    Vector(VectorLiteral),
+    Path(PathExpression),
 }
 
 impl Expression {
@@ -205,6 +289,8 @@ impl Expression {
             Expression::BoolLiteral(b) => b.span,
             Expression::Unary(u) => u.span,
             Expression::Index(i) => i.span,
+            Expression::Vector(a) => a.span,
+            Expression::Path(p) => p.span,
         }
     }
 }
