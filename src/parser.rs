@@ -1164,20 +1164,33 @@ impl<'a> Parser<'a> {
 
         let mut arguments = Vec::new();
 
-        // Loop until we find the closing brace
-        if !self
+        // --- START: NEW FLEXIBLE PARSING LOGIC ---
+
+        // 1. Check if we have an indented, multi-line block.
+        let is_multiline = self
             .peek()
-            .map_or(false, |(t, _)| *t == LanguageToken::RightBrace)
-        {
+            .map_or(false, |(t, _)| *t == LanguageToken::Indent);
+        if is_multiline {
+            self.advance(); // Consume Indent
+        }
+
+        // 2. Determine the correct token to signal the end of the list.
+        let terminator = if is_multiline {
+            LanguageToken::Dedent
+        } else {
+            LanguageToken::RightBrace
+        };
+
+        // 3. Loop until the block is empty or we hit the terminator.
+        if !self.peek().map_or(true, |(t, _)| *t == terminator) {
             loop {
-                // PEEK AHEAD: This is the core logic.
-                // If we see an identifier followed by a colon, it's a named initializer.
+                // This core logic for parsing named/positional arguments remains the same.
                 if self
                     .tokens
                     .get(self.current + 1)
                     .map_or(false, |(t, _)| *t == LanguageToken::Colon)
                 {
-                    // --- It's a Named Initializer ---
+                    // Named Initializer
                     let (field_name_tok, field_name_span) = self.expect_identifier()?;
                     let field_name = Identifier {
                         name: match field_name_tok {
@@ -1193,21 +1206,32 @@ impl<'a> Parser<'a> {
                         value,
                     });
                 } else {
-                    // --- It's a Positional Initializer ---
+                    // Positional Initializer
                     let value = self.parse_expression()?;
                     arguments.push(ast::ObjectInitializer::Positional(value));
                 }
 
-                // Stop if the next token is not a comma
-                if !self
-                    .peek()
-                    .map_or(false, |(t, _)| *t == LanguageToken::Comma)
-                {
+                // 4. Check if we're at the end of the list.
+                if self.peek().map_or(true, |(t, _)| *t == terminator) {
                     break;
                 }
+
+                // 5. If not, we MUST have a comma. This also correctly handles an optional trailing comma.
                 self.expect(LanguageToken::Comma)?;
+
+                // Handle the case where a trailing comma is the last thing.
+                if self.peek().map_or(true, |(t, _)| *t == terminator) {
+                    break;
+                }
             }
         }
+
+        // 6. If we started a multi-line block, we must now see the matching Dedent.
+        if is_multiline {
+            self.expect(LanguageToken::Dedent)?;
+        }
+
+        // --- END: NEW FLEXIBLE PARSING LOGIC ---
 
         let (_, end_span) = self.expect(LanguageToken::RightBrace)?;
 
