@@ -23,6 +23,17 @@ pub enum CompilerError {
         span: SourceSpan,
     },
 
+    #[error("'{object_name}' has no field named '{field_name}'.")]
+    //#[diagnostic(help("Ensure you are using the correct field names defined in the object."))]
+    UnknownField {
+        object_name: String,
+        field_name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Unknown field '{field_name}'")]
+        span: SourceSpan,
+    },
+
     #[error("No `main` function found.")]
     #[diagnostic(help("Binaries must contain a `fn main()` to serve as the entry point"))]
     MainFunctionNotFound {
@@ -44,7 +55,7 @@ pub enum CompilerError {
 
     #[error("Ambiguous construction for object '{object_name}'.")]
     #[diagnostic(help(
-        "Fields with duplicate types. \nYou must name fields for at least the ambiguous fields."
+        "Objects with duplicate field types must be named for at least the ambiguous fields."
     ))]
     AmbiguousObjectConstruction {
         object_name: String,
@@ -734,6 +745,7 @@ impl<'a> Compiler<'a> {
                     })?
                     .clone();
 
+                // --- Step 2: Perform Ambiguity Checks (on positional args) ---
                 let mut field_type_counts: HashMap<String, usize> = HashMap::default();
                 for (_, type_name) in &definition.fields {
                     *field_type_counts.entry(type_name.clone()).or_insert(0) += 1;
@@ -744,17 +756,14 @@ impl<'a> Compiler<'a> {
                     .map(|(name, _)| name)
                     .collect();
 
-                // 2. Now, only check the POSITIONAL arguments.
                 if !ambiguous_types.is_empty() {
                     for arg in &new_expr.arguments {
                         if let ast::ObjectInitializer::Positional(value_expr) = arg {
-                            // 3. Infer the type of the positional argument's value.
                             if let Some(inferred_type) = self.infer_expression_type(value_expr) {
-                                // 4. If its type is one of the ambiguous types, then it's an error.
                                 if ambiguous_types.contains(inferred_type) {
                                     return Err(CompilerError::AmbiguousObjectConstruction {
                                         object_name: definition.name.clone(),
-                                        span: value_expr.span(), // Point directly at the ambiguous value!
+                                        span: value_expr.span(),
                                         src: self.named_source.clone(),
                                     });
                                 }
@@ -763,62 +772,51 @@ impl<'a> Compiler<'a> {
                     }
                 }
 
-                // --- Step 3: Generate Bytecode ---
-                // First, create the empty instance and leave it on the stack
-                let (location, _) = self.resolve_symbol(&new_expr.name.name).unwrap(); // Should not fail
+                // --- Step 3: Generate Bytecode for Instance Creation ---
+                let (location, _) = self.resolve_symbol(&new_expr.name.name).unwrap();
                 self.emit_get_op_for_location(location, &new_expr.name.name, new_expr.name.span);
                 self.chunk
                     .write_byte(Opcode::NewInstance as u8, new_expr.span);
 
-                // Now, iterate through initializers and emit SetField opcodes
+                // --- Step 4: Validate and Compile Initializers in a SINGLE LOOP ---
+                let valid_field_names: std::collections::HashSet<&str> = definition
+                    .fields
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect();
+
                 for (i, arg) in new_expr.arguments.into_iter().enumerate() {
                     let (field_name, value) = match arg {
                         ast::ObjectInitializer::Positional(val) => {
-                            // Infer field name by position
+                            // Infer field name by position. This is safe because we know the
+                            // number of arguments matches the number of fields if only positional are used.
+                            // A more robust compiler would check argument count here.
                             (definition.fields[i].0.clone(), val)
                         }
-                        ast::ObjectInitializer::Named { name, value } => (name.name, value),
+                        ast::ObjectInitializer::Named { name, value } => {
+                            // VALIDATE the field name right here.
+                            if !valid_field_names.contains(name.name.as_str()) {
+                                return Err(CompilerError::UnknownField {
+                                    object_name: definition.name.clone(),
+                                    field_name: name.name.clone(),
+                                    span: name.span, // Point directly at the incorrect field name
+                                    src: self.named_source.clone(),
+                                });
+                            }
+                            (name.name, value)
+                        }
                     };
 
-                    // The instance is on the stack. We need to duplicate it for each SetField call.
-                    // Since we don't have a DUP opcode, we'll do this sequence:
-                    // STACK: [..., instance]
-                    // 1. Compile value -> STACK: [..., instance, value]
-                    // 2. Add field name to constant pool
-                    // 3. Emit SetField
-                    // The VM's SetField should be modified to leave the instance on the stack.
-                    // OR, the SetField opcode should take the value from the top, but the instance from below.
-                    // For now, let's assume a simple sequence and that the VM can handle it.
-
-                    // This sequence relies on the instance remaining on the stack after SetField.
-                    // The current VM's SetField pops the instance. Let's adjust for that.
-                    // The result of `SetField` is the value, we pop it and then re-load the instance.
-                    // This is inefficient but works without a DUP opcode. A better VM would have DUP.
-
-                    // STACK should be [..., instance]
-                    // we'll pop it, set a field, then push it back. This is wrong.
-
-                    // The correct sequence, given the current VM:
-                    // The `NewInstance` leaves the new instance on the stack. That will be the final result.
-                    // For each field, we need to DUPLICATE this value. A simple DUP opcode would be best.
-                    // Lacking that, this logic becomes very complex.
-
-                    // Let's assume a DUP opcode for simplicity, and you can implement it in the VM.
-                    // Opcode::Dup would just push a copy of stack.last().
-
-                    // self.chunk.write_byte(Opcode::Dup as u8, value.span()); // Assumed opcode
+                    // COMPILE the value expression for this field.
                     self.compile_expression(value)?;
 
+                    // GENERATE the SetField opcode for this field.
                     let field_name_obj = heap::Object::String(field_name);
                     let field_name_idx = self.heap.add_object(field_name_obj);
                     let const_idx = self.chunk.add_constant(Value::Object(field_name_idx));
 
                     self.chunk.write_byte(Opcode::SetField as u8, new_expr.span);
                     self.chunk.write_byte(const_idx as u8, new_expr.span);
-
-                    // SetField leaves the assigned value on the stack. We need to pop it
-                    // to get back to our instance for the next field assignment.
-                    //self.chunk.write_byte(Opcode::Pop as u8, new_expr.span);
                 }
             }
 
