@@ -24,6 +24,8 @@ pub use crate::vm::VM;
 pub use crate::ast::Program;
 pub use crate::parser::{Parser, ParserError};
 
+pub type PlRwLock<T> = parking_lot::RwLock<T>;
+
 #[derive(ClapParser, Debug)]
 #[command(author, version, about, long_about = None)]
 pub struct PaperCompilerArgs {

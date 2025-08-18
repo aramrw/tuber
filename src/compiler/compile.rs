@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
 use crate::bytecode::{Chunk, Opcode, Value};
 use crate::heap::Heap;
 use crate::vm::RuntimeError;
-use crate::{CLI, bytecode};
+use crate::{CLI, PlRwLock, bytecode};
 use crate::{DebugLvl, ast::*, heap};
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use rapidhash::fast::RapidHashMap as HashMap;
@@ -124,7 +126,7 @@ pub struct Compiler<'a> {
     pub chunk: Chunk,
     pub heap: &'a mut Heap,
     pub break_points: Vec<Vec<usize>>,
-    pub globals: HashMap<String, Global>,
+    pub globals: Arc<PlRwLock<HashMap<String, Global>>>,
     pub locals: Vec<Local>,
     pub scope_depth: usize,
     pub source: &'a str,
@@ -145,7 +147,7 @@ impl<'a> Compiler<'a> {
         Self {
             chunk: Chunk::new(),
             break_points: vec![],
-            globals: HashMap::default(),
+            globals: Arc::new(PlRwLock::new(HashMap::default())),
             heap,
             locals: Vec::new(),
             scope_depth: 0,
@@ -168,7 +170,7 @@ impl<'a> Compiler<'a> {
         }
 
         // After compiling, perform a static check to ensure a 'main' function was declared.
-        if !self.globals.contains_key("main") {
+        if !self.globals.read().contains_key("main") {
             return Err(CompilerError::MainFunctionNotFound {
                 src: self.named_source.clone(),
                 span: self.last_span, // Point to roughly the end of the file.
@@ -239,14 +241,14 @@ impl<'a> Compiler<'a> {
     ) -> miette::Result<(), CompilerError> {
         // --- Stage 1: Register the function in the parent compiler's scope ---
         let name = func.name.name.clone();
-        if self.globals.contains_key(&name) {
+        if self.globals.read().contains_key(&name) {
             return Err(CompilerError::VariableAlreadyDeclared {
                 name: name,
                 span: func.name.span,
                 src: self.named_source.clone(),
             });
         }
-        self.globals.insert(name, Global { mutable: false });
+        self.globals.write().insert(name, Global { mutable: false });
 
         // --- Stage 2: Create a dedicated compiler instance FOR THE FUNCTION BODY ---
         // This new compiler has its own local scope and bytecode chunk,
@@ -360,7 +362,7 @@ impl<'a> Compiler<'a> {
         }
 
         // If not found in locals, check globals.
-        if let Some(global) = self.globals.get(name) {
+        if let Some(global) = self.globals.read().get(name) {
             return Some((SymbolLocation::Global, global.mutable));
         }
 
@@ -392,9 +394,9 @@ impl<'a> Compiler<'a> {
             Statement::Let(ls) => {
                 if self.scope_depth > 0 {
                     self.add_local(ls.name.name.clone(), ls.name.span, ls.mutable)?;
-                } else if !self.globals.contains_key(&ls.name.name) {
+                } else if !self.globals.read().contains_key(&ls.name.name) {
                     // It immediately updates its own state
-                    self.globals.insert(
+                    self.globals.write().insert(
                         ls.name.name.clone(),
                         Global {
                             mutable: ls.mutable,
@@ -412,6 +414,20 @@ impl<'a> Compiler<'a> {
                 self.define_variable(&ls.name, ls.mutable);
             }
             Statement::ObjectDeclaration(decl) => {
+                // Register the class name in the compiler's static globals map.
+                // This is crucial for the compiler to find the class during static analysis.
+                if self.globals.read().contains_key(&decl.name.name) {
+                    return Err(CompilerError::VariableAlreadyDeclared {
+                        name: decl.name.name.clone(),
+                        span: decl.name.span,
+                        src: self.named_source.clone(),
+                    });
+                }
+                self.globals.write().insert(
+                    decl.name.name.clone(),
+                    Global { mutable: false }, // Classes are immutable bindings.
+                );
+
                 // 1. Create a runtime representation of the class.
                 let class_obj = heap::Object::Class(heap::ObjectClass {
                     name: decl.name.name.clone(),

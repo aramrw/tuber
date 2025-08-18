@@ -18,8 +18,8 @@ num fn main():
     player1.name = "Alice";
     player1.age = 30;
 
-    log("Welcome,", player1.name);
-    log("Your age is:", player1.age);
+    log("Welcome, {}", player1.name);
+    log("Your age is: {}", player1.age);
 
     let mut res = add(5, 5);
 	while res < 500000:
