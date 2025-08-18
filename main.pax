@@ -3,12 +3,13 @@ let GLOBAL = "heap allocated string!";
 num fn add(x: num, y: num): 
 	-> x + y;
 
-let VEC = ["hello", "world"];
-log(VEC + "\n");
+let VEC: vec = ["hello", "world"];
+log(VEC);
 
 num fn main():
     let mut res = add(5, 5);
-	while res < 20:
+	while res < 500000:
 		res += 1;
-		log(res);
+	
+	log(res);
 	-> 0;		
