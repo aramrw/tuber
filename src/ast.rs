@@ -58,7 +58,7 @@ pub struct FunctionDeclarationStatement {
     pub parameters: Vec<Parameter>,
     pub body: Vec<Statement>,
     pub span: SourceSpan,
-    pub return_type: Option<Type> 
+    pub return_type: Type,
 }
 
 #[derive(Debug, PartialEq, Clone)]

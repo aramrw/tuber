@@ -1,11 +1,14 @@
-let GLOBAL = "heap allocated string";
+let GLOBAL = "heap allocated string!";
 
-<num> fn add(x: num, y: num): 
+num fn add(x: num, y: num): 
 	-> x + y;
 
-fn main():
+let VEC = ["hello", "world"];
+log(VEC + "\n");
+
+num fn main():
     let mut res = add(5, 5);
 	while res < 20:
 		res += 1;
 		log(res);
-		
+	-> 0;		

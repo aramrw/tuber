@@ -8,8 +8,8 @@ use crate::SOURCE_CONTEXT;
 use crate::ast::{
     self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator,
     BreakStatement, Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement,
-    IndexExpression, LetStatement, LoopStatement, NumLiteral, Program, ReturnStatement,
-    Statement, StringLiteral, Type, WhileStatement,
+    IndexExpression, LetStatement, LoopStatement, NumLiteral, Program, ReturnStatement, Statement,
+    StringLiteral, Type, WhileStatement,
 };
 
 fn unescape_string(s: &str) -> String {
@@ -37,8 +37,10 @@ fn unescape_string(s: &str) -> String {
 }
 
 #[derive(Logos, Debug, PartialEq, Clone)]
-#[logos(skip(r"//[^
-]*|[ 	]+"))]
+#[logos(skip(
+    r"//[^
+]*|[ 	]+"
+))]
 pub enum LanguageToken {
     #[token("\n")]
     Newline,
@@ -341,7 +343,6 @@ impl<'a> Parser<'a> {
     fn parse_break_statement(&mut self) -> miette::Result<BreakStatement, ParserError> {
         let (_, start_span) = self.expect(LanguageToken::Break)?;
         let (_, end_span) = self.expect(LanguageToken::Semicolon)?;
-
         Ok(BreakStatement {
             span: combine_spans(start_span, end_span),
         })
@@ -353,9 +354,13 @@ impl<'a> Parser<'a> {
                 // A function starting with `<type>` (has a return type)
                 Ok(Statement::Function(self.parse_function_statement()?))
             }
-            Some((LanguageToken::Fn, _)) => {
-                Ok(Statement::Function(self.parse_function_statement()?))
-            }
+            // FN's MUST ALWAYS BE DEFINED PREFIXED WITH A TYPE
+            // FOR FUTURE-PROOFING: YOU CAN GARUNTEE THIS TO BE ALWAYS INFRONT OF "fn"
+            // THOUGH fn DEFINITION LINES MAY BEGIN WITH "pub" FOR EXAMPLE IN THE FUTURE
+
+            // Some((LanguageToken::Fn, _)) => {
+            //     Ok(Statement::Function(self.parse_function_statement()?))
+            // }
             Some((LanguageToken::Return, _)) => {
                 Ok(Statement::Return(self.parse_return_statement()?))
             }
@@ -365,7 +370,14 @@ impl<'a> Parser<'a> {
             Some((LanguageToken::While, _)) => self.parse_while_statement(),
             Some((LanguageToken::Loop, _)) => Ok(Statement::Loop(self.parse_loop_statement()?)),
             Some((LanguageToken::Ident(_), _)) => {
+                // peek ahead one token.
                 if let Some((next_tok, _)) = self.tokens.get(self.current + 1) {
+                    // if the next token is 'fn', we know this is a function declaration.
+                    if *next_tok == LanguageToken::Fn {
+                        return Ok(Statement::Function(self.parse_function_statement()?));
+                    }
+
+                    // if not 'fn', check for assignment.
                     if *next_tok == LanguageToken::Assign || *next_tok == LanguageToken::PlusAssign
                     {
                         let (ident_tok, ident_span) = self.advance().cloned().unwrap();
@@ -382,6 +394,7 @@ impl<'a> Parser<'a> {
                         return Ok(Statement::Assignment(assignment));
                     }
                 }
+                // If neither of the above, it must be a simple expression statement (like a function call).
                 let expr = self.parse_expression()?;
                 self.expect(LanguageToken::Semicolon)?;
                 Ok(Statement::Expression(expr))
@@ -410,20 +423,18 @@ impl<'a> Parser<'a> {
                     start_span = Some(self.peek().unwrap().1);
                 }
 
-                // Look ahead to see if this is `<self>` or a type annotation.
+                // look ahead to see if this is `self` or a type annotation.
                 if let Some((LanguageToken::Ident(s), _)) = self.tokens.get(self.current + 1) {
+                    // if it's a method prefix.
                     if s == "self" {
-                        // It's a method prefix.
-                        self.advance(); // consume '<'
                         self.advance(); // consume 'self'
-                        self.expect(LanguageToken::Gt)?; // consume '>'
                         kind = ast::FunctionKind::Method;
-                        continue; // Loop again for a possible return type.
+                        continue; // loop again for a possible return type.
                     }
                 }
 
-                // If it wasn't `<self>`, it must be a return type prefix.
-                self.advance(); // consume '<'
+                // If it wasn't `self`, it must be a return type prefix.
+                //self.advance(); // consume '<'
                 let (type_name_tok, type_name_span) = self.expect_identifier()?;
                 let type_ident = Identifier {
                     name: match type_name_tok {
@@ -432,10 +443,10 @@ impl<'a> Parser<'a> {
                     },
                     span: type_name_span,
                 };
-                self.expect(LanguageToken::Gt)?; // consume '>'
+                //self.expect(LanguageToken::Gt)?; // consume '>'
                 return_type = Some(ast::Type::Identifier(type_ident));
             } else {
-                // No more prefixes found.
+                // no more prefixes found.
                 break;
             }
         }
@@ -493,18 +504,29 @@ impl<'a> Parser<'a> {
         Ok(parameters)
     }
 
-    // --- The Conductor ---
-    // This is the main entry point for parsing a function. Its only job is to
-    // call the specialized worker functions in the correct order and assemble
-    // the final AST node.
     fn parse_function_statement(
         &mut self,
     ) -> miette::Result<ast::FunctionDeclarationStatement, ParserError> {
-        // 1. Parse all optional prefixes (<self>, <type>) that come before "fn".
-        let (kind, return_type, prefix_span) = self.parse_function_prefixes()?;
+        // Since we don't have `self fn` yet, the kind is always Normal for now.
+        // We'll add logic for `self` later when we implement methods.
+        let kind = ast::FunctionKind::Normal;
 
-        // 2. Parse the mandatory core signature: "fn", name, and parameters.
-        let (_, fn_span) = self.expect(LanguageToken::Fn)?;
+        // --- 1. Parse the Mandatory Return Type ---
+        // The parser's cursor is right at the start of the return type identifier.
+        let (return_type_tok, return_type_span) = self.expect_identifier()?;
+        let return_type_ident = Identifier {
+            name: match return_type_tok {
+                LanguageToken::Ident(s) => s,
+                _ => unreachable!(), // `expect_identifier` guarantees this is an Ident.
+            },
+            span: return_type_span,
+        };
+        // This is now a non-optional `Type`.
+        let return_type = ast::Type::Identifier(return_type_ident);
+
+        // --- 2. Parse the Core Signature: `fn`, name, and parameters ---
+        self.expect(LanguageToken::Fn)?;
+
         let (name_tok, name_span) = self.expect_identifier()?;
         let name = Identifier {
             name: match name_tok {
@@ -513,13 +535,17 @@ impl<'a> Parser<'a> {
             },
             span: name_span,
         };
+
+        // This helper function can be reused as-is, since the `(...)` part hasn't changed.
         let parameters = self.parse_function_parameters()?;
 
-        // 3. Parse the function body.
+        // --- 3. Parse the Function Body ---
+        // This helper can also be reused, as the `:` and indented block logic is the same.
         let body = self.parse_function_body()?;
 
-        // 4. Assemble the final AST node and calculate its total span.
-        let start_span = prefix_span.unwrap_or(fn_span);
+        // --- 4. Assemble the final AST Node ---
+        // The total span starts from the return type and ends at the end of the body.
+        let start_span = return_type_span;
         let end_span = body.last().map_or(start_span, |s| s.span());
 
         Ok(ast::FunctionDeclarationStatement {
@@ -527,6 +553,8 @@ impl<'a> Parser<'a> {
             name,
             parameters,
             body,
+            // We pass our non-optional `return_type` directly to the struct.
+            // This will satisfy the new AST definition.
             return_type,
             span: combine_spans(start_span, end_span),
         })
@@ -1012,9 +1040,7 @@ impl<'a> Parser<'a> {
         let tok = cur.0.clone();
         let span = cur.1;
         match tok {
-            LanguageToken::Num(n) => {
-                Ok(Expression::NumLiteral(NumLiteral { value: n, span }))
-            }
+            LanguageToken::Num(n) => Ok(Expression::NumLiteral(NumLiteral { value: n, span })),
             LanguageToken::Ident(s) => Ok(Expression::Identifier(Identifier { name: s, span })),
             LanguageToken::String(s) => {
                 Ok(Expression::StringLiteral(StringLiteral { value: s, span }))
