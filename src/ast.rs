@@ -25,6 +25,14 @@ pub struct LoopStatement {
 }
 
 #[derive(Debug, PartialEq, Clone)]
+pub enum ObjectInitializer {
+    // For positional arguments, e.g., `101`
+    Positional(Expression),
+    // For named arguments, e.g., `name: "Sword"`
+    Named { name: Identifier, value: Expression },
+}
+
+#[derive(Debug, PartialEq, Clone)]
 pub struct BoolLiteral {
     pub value: bool,
     pub span: SourceSpan,
@@ -73,10 +81,11 @@ pub struct ObjectDeclarationStatement {
     pub span: SourceSpan,
 }
 
-// NEW: For creating an instance, e.g., `Point{}`
+// NEW: For creating an instance, e.g., `point{}`
 #[derive(Debug, PartialEq, Clone)]
 pub struct NewExpression {
     pub name: Identifier,
+    pub arguments: Vec<ObjectInitializer>,
     // We can add field initializers like `Point{x: 1}` later.
     // For now, it's always empty.
     pub span: SourceSpan,
@@ -176,7 +185,7 @@ impl Statement {
             Statement::While(s) => s.span,
             Statement::Block(s) => s.span,
             Statement::Function(s) => s.span,
-            Statement::ObjectDeclaration(s) => s.span, 
+            Statement::ObjectDeclaration(s) => s.span,
             Statement::MemberAssignment(s) => s.span,
         }
     }

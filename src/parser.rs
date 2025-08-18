@@ -131,7 +131,21 @@ pub enum LanguageToken {
     })]
     String(String),
 
-    #[regex(r"[0-9]+(\.[0-9]+)?", |lex| lex.slice().parse().ok())]
+    #[regex(r"[0-9]+(_[0-9]+)*(\.[0-9]+(_[0-9]+)*)?", |lex| {
+    let s = lex.slice();
+    let mut buf = [0u8; 64];
+    let mut i = 0;
+
+    for byte in s.as_bytes() {
+        if *byte != b'_' {
+            if i >= buf.len() { return None; } // Handle overflow
+            buf[i] = *byte;
+            i += 1;
+        }
+    }
+
+    std::str::from_utf8(&buf[..i]).ok()?.parse::<f64>().ok()
+})]
     Num(f64),
 
     #[regex("[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
@@ -1147,12 +1161,60 @@ impl<'a> Parser<'a> {
             span: name_span,
         };
         self.expect(LanguageToken::LeftBrace)?;
-        // TODO: Parse field initializers here in the future
+
+        let mut arguments = Vec::new();
+
+        // Loop until we find the closing brace
+        if !self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::RightBrace)
+        {
+            loop {
+                // PEEK AHEAD: This is the core logic.
+                // If we see an identifier followed by a colon, it's a named initializer.
+                if self
+                    .tokens
+                    .get(self.current + 1)
+                    .map_or(false, |(t, _)| *t == LanguageToken::Colon)
+                {
+                    // --- It's a Named Initializer ---
+                    let (field_name_tok, field_name_span) = self.expect_identifier()?;
+                    let field_name = Identifier {
+                        name: match field_name_tok {
+                            LanguageToken::Ident(s) => s,
+                            _ => unreachable!(),
+                        },
+                        span: field_name_span,
+                    };
+                    self.expect(LanguageToken::Colon)?;
+                    let value = self.parse_expression()?;
+                    arguments.push(ast::ObjectInitializer::Named {
+                        name: field_name,
+                        value,
+                    });
+                } else {
+                    // --- It's a Positional Initializer ---
+                    let value = self.parse_expression()?;
+                    arguments.push(ast::ObjectInitializer::Positional(value));
+                }
+
+                // Stop if the next token is not a comma
+                if !self
+                    .peek()
+                    .map_or(false, |(t, _)| *t == LanguageToken::Comma)
+                {
+                    break;
+                }
+                self.expect(LanguageToken::Comma)?;
+            }
+        }
+
         let (_, end_span) = self.expect(LanguageToken::RightBrace)?;
 
-        let name_span = name.span.clone();
+        let name_span = name.span;
         Ok(Expression::New(ast::NewExpression {
             name,
+            arguments,
             span: combine_spans(name_span, end_span),
         }))
     }
