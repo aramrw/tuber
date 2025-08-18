@@ -8,8 +8,8 @@ use crate::SOURCE_CONTEXT;
 use crate::ast::{
     self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator,
     BreakStatement, Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement,
-    IndexExpression, LetStatement, LoopStatement, NumLiteral, Program, ReturnStatement, Statement,
-    StringLiteral, Type, WhileStatement,
+    IndexExpression, LetStatement, LoopStatement, MemberAssignmentStatement, NumLiteral, Program,
+    ReturnStatement, Statement, StringLiteral, Type, WhileStatement,
 };
 
 fn unescape_string(s: &str) -> String {
@@ -354,7 +354,7 @@ impl<'a> Parser<'a> {
     fn parse_object_declaration(
         &mut self,
     ) -> miette::Result<ast::ObjectDeclarationStatement, ParserError> {
-        // 1. Expect `obj` and the identifier, same as before.
+        // 1. Expect `obj` and the identifier.
         let (_, start_span) = self.expect(LanguageToken::Obj)?;
         let (name_tok, name_span) = self.expect_identifier()?;
         let name = Identifier {
@@ -365,14 +365,14 @@ impl<'a> Parser<'a> {
             span: name_span,
         };
 
-        // 2. Expect a Colon, not a LeftBrace.
+        // 2. Expect a COLON, not a brace.
         self.expect(LanguageToken::Colon)?;
 
-        // 3. Expect an Indent token to start the block of fields.
+        // 3. Expect an INDENT token.
         self.expect(LanguageToken::Indent)?;
 
         let mut fields = Vec::new();
-        // 4. Loop until we find the matching Dedent token.
+        // 4. Loop until we find the matching DEDENT token.
         while !self
             .peek()
             .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
@@ -392,18 +392,9 @@ impl<'a> Parser<'a> {
                 name: field_name,
                 type_annotation,
             });
-
-            // Optionally consume a comma if the user adds one, but don't require it.
-            // This makes the parser more flexible.
-            if self
-                .peek()
-                .map_or(false, |(t, _)| *t == LanguageToken::Comma)
-            {
-                self.advance();
-            }
         }
 
-        // 5. Expect the closing Dedent token, not a RightBrace.
+        // 5. Expect the closing DEDENT token.
         let (_, end_span) = self.expect(LanguageToken::Dedent)?;
 
         Ok(ast::ObjectDeclarationStatement {
@@ -413,109 +404,112 @@ impl<'a> Parser<'a> {
         })
     }
 
+    // ADD this new helper function for member assignments.
     fn finish_member_assignment(
         &mut self,
-        target_expr: Expression,
-    ) -> miette::Result<Statement, ParserError> {
-        // --- FIX START ---
-        let (object_box, member) = match target_expr {
-            Expression::MemberAccess(ma) => (ma.object, ma.member), // Move the Box, not the value inside it
-            _ => {
-                // This is a simplified error. You can make it more specific.
-                return Err(ParserError::UnexpectedToken {
-                    found: LanguageToken::Assign,
-                    expected: None,
-                    expected_msg: "Invalid assignment target.".to_string(),
-                    span: self.peek().unwrap().1,
+        ma: ast::MemberAccessExpression,
+    ) -> miette::Result<MemberAssignmentStatement, ParserError> {
+        self.expect(LanguageToken::Assign)?; // Consume '='
+        let value = self.parse_expression()?;
+        let (_, semi_span) = self.expect(LanguageToken::Semicolon)?;
+
+        Ok(MemberAssignmentStatement {
+            object: ma.object,
+            member: ma.member,
+            value,
+            span: combine_spans(ma.span, semi_span),
+        })
+    }
+
+    fn finish_assignment_statement(
+        &mut self,
+        name: Identifier,
+    ) -> miette::Result<AssignmentStatement, ParserError> {
+        let span_before_op = self.current_span();
+        let (op_tok, op_span) =
+            self.advance()
+                .ok_or_else(|| ParserError::UnexpectedEndOfInput {
+                    span: span_before_op,
                     src: create_named_source(),
-                });
-            }
+                })?;
+
+        let operator = match op_tok {
+            LanguageToken::Assign => AssignmentOperator::Assign,
+            LanguageToken::PlusAssign => AssignmentOperator::PlusAssign,
+            _ => unreachable!(), // The calling function ensures this is an assignment token
         };
 
-        self.expect(LanguageToken::Assign)?;
         let value = self.parse_expression()?;
-        let (_, end_span) = self.expect(LanguageToken::Semicolon)?;
+        let (_, semi_span) = self.expect(LanguageToken::Semicolon)?;
 
-        let start_span = object_box.span(); // Get span from the expression inside the box
-
-        Ok(Statement::MemberAssignment(
-            ast::MemberAssignmentStatement {
-                object: object_box, // Assign the box directly
-                member,
-                value,
-                span: combine_spans(start_span, end_span),
-            },
-        ))
-        // --- FIX END ---
+        Ok(AssignmentStatement {
+            name: name.clone(),
+            operator,
+            value,
+            span: combine_spans(name.span, semi_span),
+        })
     }
 
     fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {
-        match self.peek() {
-            Some((LanguageToken::Lt, _)) => {
-                // A function starting with `<type>` (has a return type)
-                Ok(Statement::Function(self.parse_function_statement()?))
-            }
-            // FN's MUST ALWAYS BE DEFINED PREFIXED WITH A TYPE
-            // FOR FUTURE-PROOFING: YOU CAN GARUNTEE THIS TO BE ALWAYS INFRONT OF "fn"
-            // THOUGH fn DEFINITION LINES MAY BEGIN WITH "pub" FOR EXAMPLE IN THE FUTURE
-
-            // Some((LanguageToken::Fn, _)) => {
-            //     Ok(Statement::Function(self.parse_function_statement()?))
-            // }
-            Some((LanguageToken::Return, _)) => {
-                Ok(Statement::Return(self.parse_return_statement()?))
-            }
-            Some((LanguageToken::Break, _)) => Ok(Statement::Break(self.parse_break_statement()?)),
-            Some((LanguageToken::Let, _)) => Ok(Statement::Let(self.parse_let_statement()?)),
-            Some((LanguageToken::If, _)) => Ok(Statement::If(self.parse_if_statement()?)),
-            Some((LanguageToken::Obj, _)) => {
-                // Add this case
-                Ok(Statement::ObjectDeclaration(
+        // First, handle statements that start with a unique keyword.
+        match self.peek().map(|(t, _)| t) {
+            Some(LanguageToken::Let) => return Ok(Statement::Let(self.parse_let_statement()?)),
+            Some(LanguageToken::If) => return Ok(Statement::If(self.parse_if_statement()?)),
+            Some(LanguageToken::While) => return self.parse_while_statement(),
+            Some(LanguageToken::Loop) => return Ok(Statement::Loop(self.parse_loop_statement()?)),
+            Some(LanguageToken::Obj) => {
+                return Ok(Statement::ObjectDeclaration(
                     self.parse_object_declaration()?,
-                ))
+                ));
             }
-            Some((LanguageToken::While, _)) => self.parse_while_statement(),
-            Some((LanguageToken::Loop, _)) => Ok(Statement::Loop(self.parse_loop_statement()?)),
-            Some((LanguageToken::Ident(_), _)) => {
-                // peek ahead one token.
-                if let Some((next_tok, _)) = self.tokens.get(self.current + 1) {
-                    // if the next token is 'fn', we know this is a function declaration.
-                    if *next_tok == LanguageToken::Fn {
-                        return Ok(Statement::Function(self.parse_function_statement()?));
-                    }
+            Some(LanguageToken::Return) => {
+                return Ok(Statement::Return(self.parse_return_statement()?));
+            }
+            Some(LanguageToken::Break) => {
+                return Ok(Statement::Break(self.parse_break_statement()?));
+            }
+            Some(LanguageToken::Ident(_)) => {
+                // Special case: `type fn name(...)`. Peek two ahead.
+                if self
+                    .tokens
+                    .get(self.current + 1)
+                    .map_or(false, |(t, _)| *t == LanguageToken::Fn)
+                {
+                    return Ok(Statement::Function(self.parse_function_statement()?));
+                }
+            }
+            _ => {} // Not a keyword we recognize, proceed to expression parsing.
+        }
 
-                    // if not 'fn', check for assignment.
-                    if *next_tok == LanguageToken::Assign || *next_tok == LanguageToken::PlusAssign
-                    {
-                        let (ident_tok, ident_span) = self.advance().cloned().unwrap();
-                        let name = match ident_tok {
-                            LanguageToken::Ident(s) => s.clone(),
-                            _ => unreachable!(),
-                        };
-                        let ident = Identifier {
-                            name,
-                            span: ident_span.clone(),
-                        };
-                        let assignment =
-                            self.parse_assignment_statement(ident, ident_span.clone())?;
-                        return Ok(Statement::Assignment(assignment));
+        // If it's not a keyword-based statement, it must be an expression,
+        // assignment, or member assignment.
+        let expr = self.parse_expression()?;
+
+        // Now, decide what to do based on the token *after* the expression.
+        match self.peek().map(|(t, _)| t) {
+            Some(LanguageToken::Assign) | Some(LanguageToken::PlusAssign) => {
+                // It's an assignment. Check if the target is valid.
+                match expr {
+                    Expression::Identifier(id) => {
+                        Ok(Statement::Assignment(self.finish_assignment_statement(id)?))
+                    }
+                    Expression::MemberAccess(ma) => Ok(Statement::MemberAssignment(
+                        self.finish_member_assignment(ma)?,
+                    )),
+                    _ => {
+                        // This is an error, e.g., `(5 + 2) = 10;`
+                        Err(ParserError::UnexpectedToken {
+                        found: self.peek().unwrap().0.clone(),
+                        expected: None,
+                        expected_msg: "Invalid assignment target. You can only assign to variables or object fields.".to_string(),
+                        span: expr.span(),
+                        src: create_named_source(),
+                    })
                     }
                 }
-                // If neither of the above, it must be a simple expression statement (like a function call).
-                let expr = self.parse_expression()?;
-                self.expect(LanguageToken::Semicolon)?;
-                Ok(Statement::Expression(expr))
             }
             _ => {
-                let expr = self.parse_expression()?;
-
-                // NEW: Check for member assignment
-                if let Some((LanguageToken::Assign, _)) = self.peek() {
-                    // We have something like `expr = value;`
-                    // We need to ensure `expr` is a valid assignment target (Identifier or MemberAccess)
-                    return self.finish_member_assignment(expr);
-                }
-
+                // It's not an assignment, so it must be a simple expression statement.
                 self.expect(LanguageToken::Semicolon)?;
                 Ok(Statement::Expression(expr))
             }
