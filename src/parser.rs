@@ -1,5 +1,5 @@
-use crate::ast::MatchPattern;
 use crate::ast::MatchArm;
+use crate::ast::MatchPattern;
 use logos::Logos;
 use miette::{NamedSource, SourceSpan};
 
@@ -50,6 +50,9 @@ pub enum LanguageToken {
 
     #[token(".")]
     Dot,
+
+    #[token("-")]
+    Minus,
 
     Indent,
     Dedent,
@@ -1258,21 +1261,29 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_addition_expression(&mut self) -> miette::Result<Expression, ParserError> {
-        let mut expr = self.parse_unary_expression()?; // <-- Changed from parse_left_expression
+        let mut expr = self.parse_unary_expression()?;
         loop {
-            if let Some((LanguageToken::Plus, _)) = self.peek() {
-                self.advance();
-                let right = self.parse_unary_expression()?; // <-- Changed from parse_left_expression
+            // --- START MODIFICATION ---
+            if let Some((token, _)) = self.peek() {
+                let operator = match token {
+                    LanguageToken::Plus => BinaryOperator::Plus,
+                    LanguageToken::Minus => BinaryOperator::Subtract,
+                    _ => break, // Not a + or -, so we're done with this expression level
+                };
+                self.advance(); // Consume the operator token
+
+                let right = self.parse_unary_expression()?;
                 let span = combine_spans(expr.span(), right.span());
                 expr = Expression::Binary(BinaryExpression {
                     left: Box::new(expr),
-                    operator: BinaryOperator::Plus,
+                    operator, // Use the matched operator
                     right: Box::new(right),
                     span,
                 });
-                continue;
+            } else {
+                break;
             }
-            break;
+            // --- END MODIFICATION ---
         }
         Ok(expr)
     }

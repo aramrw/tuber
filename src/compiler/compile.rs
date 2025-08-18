@@ -1019,6 +1019,9 @@ impl<'a> Compiler<'a> {
                     BinaryOperator::BangEq => {
                         self.chunk.write_byte(Opcode::NotEqual as u8, op_span)
                     }
+                    BinaryOperator::Subtract => {
+                        self.chunk.write_byte(Opcode::Subtract as u8, op_span)
+                    }
                     BinaryOperator::Lt => self.chunk.write_byte(Opcode::Less as u8, op_span),
                     BinaryOperator::Gt => self.chunk.write_byte(Opcode::Greater as u8, op_span),
                     BinaryOperator::Geq => self.chunk.write_byte(Opcode::Geq as u8, op_span),

@@ -272,6 +272,7 @@ pub enum BinaryOperator {
     Lt,
     Gt,
     Geq,
+    Subtract,
 }
 
 #[derive(Debug, PartialEq, Clone)]

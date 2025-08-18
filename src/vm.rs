@@ -170,6 +170,7 @@ impl<'a> VM<'a> {
             })?;
 
             match opcode {
+                Opcode::Subtract => self.binary_op(|a, b| a - b)?,
                 // --- FIX: Implement Dup opcode ---
                 Opcode::Dup => {
                     let value = self.stack.last().cloned().ok_or_else(|| {
@@ -185,12 +186,12 @@ impl<'a> VM<'a> {
                 // --- FIX: Implement GetEnumTag opcode ---
                 Opcode::GetEnumTag => {
                     let enum_val = self.stack.last().cloned().ok_or_else(|| {
-                         let (src, span) = self.get_context();
-                         self.error(RuntimeError::GeneralError {
-                             message: "Stack underflow getting enum tag".into(),
-                             src,
-                             span,
-                         })
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow getting enum tag".into(),
+                            src,
+                            span,
+                        })
                     })?;
                     let Value::Object(idx) = enum_val else {
                         let (src, span) = self.get_context();
@@ -202,13 +203,13 @@ impl<'a> VM<'a> {
                         }));
                     };
                     let Object::Enum(instance) = &self.heap.objects[idx] else {
-                         let (src, span) = self.get_context();
-                         return Err(self.error(RuntimeError::TypeError {
-                             message: "Can only get tags from enums.".into(),
-                             src,
-                             span,
-                             label: "Expected an enum here".to_string(),
-                         }));
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::TypeError {
+                            message: "Can only get tags from enums.".into(),
+                            src,
+                            span,
+                            label: "Expected an enum here".to_string(),
+                        }));
                     };
                     self.stack.push(Value::Num(instance.tag as f64));
                 }
