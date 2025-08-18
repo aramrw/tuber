@@ -15,14 +15,14 @@ num fn main():
 
     let mut player1 = user{};
 
-    player1.name = "Alice";
+    player1.name = "alice";
     player1.age = 30;
 
-    log("Welcome, {}", player1.name);
-    log("Your age is: {}", player1.age);
+    log("welcome, {}", player1.name);
+    log("ur age is: {}", player1.age);
 
     let mut res = add(5, 5);
-	while res < 500000:
+	while res < 100000000:
 		res += 1;
 	
 	log(res);

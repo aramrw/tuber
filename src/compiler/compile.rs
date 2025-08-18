@@ -696,14 +696,13 @@ impl<'a> Compiler<'a> {
                 let member_idx = self.heap.add_object(member_name_obj);
                 let const_idx = self.chunk.add_constant(Value::Object(member_idx));
 
-                // 3. Emit GetField opcode followed by the constant index.
+                // 3. Emit GetField opcode...
                 self.chunk.write_byte(Opcode::GetField as u8, ma.span);
-                self.emit_byte_or_u16_opcode(
-                    Opcode::Constant,
-                    Opcode::Constant16,
-                    const_idx,
-                    ma.span,
-                );
+
+                // --- THE CORRECT FIX ---
+                // ...followed immediately by its operand (the constant index).
+                // This replaces the entire `emit_byte_or_u16_opcode` block.
+                self.chunk.write_byte(const_idx as u8, ma.span);
             }
             Expression::Vector(a) => {
                 let num_elements = a.elements.len();
