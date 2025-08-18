@@ -7,6 +7,9 @@ use num_derive::{FromPrimitive, ToPrimitive};
 pub enum Opcode {
     Constant,
     Constant16,
+    GetEnumTag,      
+    GetEnumPayload,  
+    Dup,
     Add,
     Not,
     Subtract,

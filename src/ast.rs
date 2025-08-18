@@ -91,6 +91,20 @@ pub struct NewExpression {
     pub span: SourceSpan,
 }
 
+#[derive(Debug, PartialEq, Clone)]
+pub struct VariantDeclaration {
+    pub name: Identifier,
+    pub payload_type: Option<Type>, // e.g., the `string` in `Ok(string)`
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct EnumDeclarationStatement {
+    pub name: Identifier,
+    pub variants: Vec<VariantDeclaration>,
+    pub span: SourceSpan,
+}
+
 // NEW: For accessing a field, e.g., `p.x`
 #[derive(Debug, PartialEq, Clone)]
 pub struct MemberAccessExpression {
@@ -157,6 +171,28 @@ pub struct BlockStatement {
 }
 
 #[derive(Debug, PartialEq, Clone)]
+pub struct MatchPattern {
+    pub enum_name: Identifier,
+    pub variant_name: Identifier,
+    pub binding: Option<Identifier>, // The variable to bind the payload to, e.g., `message`
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct MatchArm {
+    pub pattern: MatchPattern,
+    pub body: Vec<Statement>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct MatchStatement {
+    pub expression: Expression,
+    pub arms: Vec<MatchArm>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
 pub enum Statement {
     Let(LetStatement),
     Expression(Expression),
@@ -170,6 +206,8 @@ pub enum Statement {
     Function(FunctionDeclarationStatement),
     ObjectDeclaration(ObjectDeclarationStatement),
     MemberAssignment(MemberAssignmentStatement),
+    EnumDeclaration(EnumDeclarationStatement),
+    Match(MatchStatement),
 }
 
 impl Statement {
@@ -187,6 +225,8 @@ impl Statement {
             Statement::Function(s) => s.span,
             Statement::ObjectDeclaration(s) => s.span,
             Statement::MemberAssignment(s) => s.span,
+            Statement::EnumDeclaration(s) => s.span,
+            Statement::Match(s) => s.span,
         }
     }
 }

@@ -1,3 +1,5 @@
+use crate::ast::MatchPattern;
+use crate::ast::MatchArm;
 use logos::Logos;
 use miette::{NamedSource, SourceSpan};
 
@@ -7,9 +9,10 @@ pub struct IndentLevel(usize);
 use crate::SOURCE_CONTEXT;
 use crate::ast::{
     self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator,
-    BreakStatement, Expression, FunctionCallExpression, GroupedExpression, Identifier, IfStatement,
-    IndexExpression, LetStatement, LoopStatement, MemberAssignmentStatement, NumLiteral, Program,
-    ReturnStatement, Statement, StringLiteral, Type, WhileStatement,
+    BreakStatement, EnumDeclarationStatement, Expression, FunctionCallExpression,
+    GroupedExpression, Identifier, IfStatement, IndexExpression, LetStatement, LoopStatement,
+    MatchStatement, MemberAssignmentStatement, NumLiteral, Program, ReturnStatement, Statement,
+    StringLiteral, Type, VariantDeclaration, WhileStatement,
 };
 
 fn unescape_string(s: &str) -> String {
@@ -50,6 +53,12 @@ pub enum LanguageToken {
 
     Indent,
     Dedent,
+
+    #[token("enum")]
+    Enum,
+
+    #[token("match")]
+    Match,
 
     #[token("obj")]
     Obj,
@@ -162,6 +171,14 @@ pub enum LanguageToken {
 
     #[token("!")]
     Bang,
+}
+impl LanguageToken {
+    fn try_into_string(self) -> Result<String, ()> {
+        match self {
+            LanguageToken::Ident(s) => Ok(s),
+            _ => Err(()),
+        }
+    }
 }
 
 #[derive(thiserror::Error, Debug, miette::Diagnostic)]
@@ -482,6 +499,199 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn parse_enum_declaration_statement(
+        &mut self,
+    ) -> miette::Result<EnumDeclarationStatement, ParserError> {
+        let (_, start_span) = self.expect(LanguageToken::Enum)?;
+        let (name_tok, name_span) = self.expect_identifier()?;
+        let name = Identifier {
+            name: match name_tok {
+                LanguageToken::Ident(s) => s,
+                _ => unreachable!(),
+            },
+            span: name_span,
+        };
+
+        self.expect(LanguageToken::Colon)?;
+        self.expect(LanguageToken::Indent)?;
+
+        let mut variants = Vec::new();
+        while !self
+            .peek()
+            .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
+        {
+            variants.push(self.parse_variant_declaration()?);
+            if self
+                .peek()
+                .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
+            {
+                break;
+            }
+            self.expect(LanguageToken::Comma)?;
+        }
+
+        let (_, end_span) = self.expect(LanguageToken::Dedent)?;
+
+        Ok(EnumDeclarationStatement {
+            name,
+            variants,
+            span: combine_spans(start_span, end_span),
+        })
+    }
+
+    // fn parse_enum_declaration_statement(
+    //     &mut self,
+    // ) -> miette::Result<EnumDeclarationStatement, ParserError> {
+    //     let (_, start_span) = self.expect(LanguageToken::Enum)?;
+    //     let (name_tok, name_span) = self.expect_identifier()?;
+    //     let name = Identifier {
+    //         name: match name_tok {
+    //             LanguageToken::Ident(s) => s,
+    //             _ => unreachable!(),
+    //         },
+    //         span: name_span,
+    //     };
+    //
+    //     self.expect(LanguageToken::Colon)?;
+    //     self.expect(LanguageToken::Indent)?;
+    //
+    //     let mut variants = Vec::new();
+    //     while !self
+    //         .peek()
+    //         .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
+    //     {
+    //         variants.push(self.parse_variant_declaration()?);
+    //         if self
+    //             .peek()
+    //             .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
+    //         {
+    //             break;
+    //         }
+    //         self.expect(LanguageToken::Comma)?;
+    //     }
+    //
+    //     let (_, end_span) = self.expect(LanguageToken::Dedent)?;
+    //
+    //     Ok(EnumDeclarationStatement {
+    //         name,
+    //         variants,
+    //         span: combine_spans(start_span, end_span),
+    //     })
+    // }
+
+    // New helper to parse a single variant like `Ok(string)`
+    fn parse_variant_declaration(&mut self) -> miette::Result<VariantDeclaration, ParserError> {
+        let (name_tok, start_span) = self.expect_identifier()?;
+        let name = Identifier {
+            name: name_tok.try_into_string().unwrap(),
+            span: start_span,
+        };
+
+        let mut end_span = start_span;
+        let payload_type = if self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::LeftParenthesis)
+        {
+            self.expect(LanguageToken::LeftParenthesis)?;
+            // Let's reuse your existing type annotation logic. It's cleaner.
+            // It seems you have a small bug here. `parse_type_annotation` expects a leading colon.
+            // Let's parse the type identifier directly.
+            let (type_tok, type_span) = self.expect_identifier()?;
+            let type_name = Identifier {
+                name: type_tok.try_into_string().unwrap(),
+                span: type_span,
+            };
+            let (_, closing_span) = self.expect(LanguageToken::RightParenthesis)?;
+            end_span = closing_span;
+            Some(Type::Identifier(type_name))
+        } else {
+            None
+        };
+
+        Ok(VariantDeclaration {
+            name,
+            payload_type,
+            span: combine_spans(start_span, end_span), // ADD THIS LINE
+        })
+    }
+
+    // New function to parse a `match` statement
+    fn parse_match_statement(&mut self) -> miette::Result<MatchStatement, ParserError> {
+        let (_, start_span) = self.expect(LanguageToken::Match)?;
+        let expression = self.parse_expression()?;
+        self.expect(LanguageToken::Colon)?;
+        self.expect(LanguageToken::Indent)?;
+
+        let mut arms = Vec::new();
+        while !self
+            .peek()
+            .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
+        {
+            arms.push(self.parse_match_arm()?);
+        }
+
+        let (_, end_span) = self.expect(LanguageToken::Dedent)?;
+
+        Ok(MatchStatement {
+            expression,
+            arms,
+            span: combine_spans(start_span, end_span),
+        })
+    }
+
+    // New helper to parse a single arm like `Result::Ok(msg): ...`
+    fn parse_match_arm(&mut self) -> miette::Result<MatchArm, ParserError> {
+        // Parse the pattern (e.g., `Result::Ok(msg)`)
+        let (enum_name_tok, enum_name_span) = self.expect_identifier()?;
+        let enum_name = Identifier {
+            name: enum_name_tok.try_into_string().unwrap(),
+            span: enum_name_span,
+        };
+        self.expect(LanguageToken::DoubleColon)?;
+        let (variant_name_tok, variant_name_span) = self.expect_identifier()?;
+        let variant_name = Identifier {
+            name: variant_name_tok.try_into_string().unwrap(),
+            span: variant_name_span,
+        };
+
+        let mut end_span = variant_name_span;
+        let binding = if self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::LeftParenthesis)
+        {
+            self.expect(LanguageToken::LeftParenthesis)?;
+            let (binding_tok, binding_span) = self.expect_identifier()?;
+            let binding_name = Identifier {
+                name: binding_tok.try_into_string().unwrap(),
+                span: binding_span,
+            };
+            let (_, closing_span) = self.expect(LanguageToken::RightParenthesis)?;
+            end_span = closing_span;
+            Some(binding_name)
+        } else {
+            None
+        };
+
+        let pattern_span = combine_spans(enum_name_span, end_span);
+        let pattern = MatchPattern {
+            enum_name,
+            variant_name,
+            binding,
+            span: pattern_span,
+        };
+
+        // Parse the body
+        self.expect(LanguageToken::Colon)?;
+        let body = self.parse_block()?;
+        let arm_end_span = body.last().map_or(pattern_span, |s| s.span());
+
+        Ok(MatchArm {
+            pattern,
+            body,
+            span: combine_spans(pattern_span, arm_end_span),
+        })
+    }
+
     fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {
         // First, handle statements that start with a unique keyword.
         match self.peek().map(|(t, _)| t) {
@@ -493,6 +703,14 @@ impl<'a> Parser<'a> {
                 return Ok(Statement::ObjectDeclaration(
                     self.parse_object_declaration()?,
                 ));
+            }
+            Some(LanguageToken::Enum) => {
+                return Ok(Statement::EnumDeclaration(
+                    self.parse_enum_declaration_statement()?,
+                ));
+            }
+            Some(LanguageToken::Match) => {
+                return Ok(Statement::Match(self.parse_match_statement()?));
             }
             Some(LanguageToken::Return) => {
                 return Ok(Statement::Return(self.parse_return_statement()?));

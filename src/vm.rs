@@ -99,6 +99,8 @@ impl<'a> VM<'a> {
                         "<unknown instance>".to_string()
                     }
                 }
+                // --- FIX: Handle EnumDef formatting ---
+                Object::EnumDef(def) => format!("<enum def {}>", def.name),
             },
         }
     }
@@ -168,6 +170,79 @@ impl<'a> VM<'a> {
             })?;
 
             match opcode {
+                // --- FIX: Implement Dup opcode ---
+                Opcode::Dup => {
+                    let value = self.stack.last().cloned().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow on Dup".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    self.stack.push(value);
+                }
+                // --- FIX: Implement GetEnumTag opcode ---
+                Opcode::GetEnumTag => {
+                    let enum_val = self.stack.last().cloned().ok_or_else(|| {
+                         let (src, span) = self.get_context();
+                         self.error(RuntimeError::GeneralError {
+                             message: "Stack underflow getting enum tag".into(),
+                             src,
+                             span,
+                         })
+                    })?;
+                    let Value::Object(idx) = enum_val else {
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::TypeError {
+                            message: "Can only get tags from enums.".into(),
+                            src,
+                            span,
+                            label: "Expected an enum here".to_string(),
+                        }));
+                    };
+                    let Object::Enum(instance) = &self.heap.objects[idx] else {
+                         let (src, span) = self.get_context();
+                         return Err(self.error(RuntimeError::TypeError {
+                             message: "Can only get tags from enums.".into(),
+                             src,
+                             span,
+                             label: "Expected an enum here".to_string(),
+                         }));
+                    };
+                    self.stack.push(Value::Num(instance.tag as f64));
+                }
+                // --- FIX: Implement GetEnumPayload opcode ---
+                Opcode::GetEnumPayload => {
+                    let enum_val = self.stack.pop().ok_or_else(|| {
+                        let (src, span) = self.get_context();
+                        self.error(RuntimeError::GeneralError {
+                            message: "Stack underflow getting enum payload".into(),
+                            src,
+                            span,
+                        })
+                    })?;
+                    let Value::Object(idx) = enum_val else {
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::TypeError {
+                            message: "Can only get payloads from enums.".into(),
+                            src,
+                            span,
+                            label: "Expected an enum here".to_string(),
+                        }));
+                    };
+                    // Clone the object from the heap to get ownership of the instance
+                    let Object::Enum(instance) = self.heap.objects[idx].clone() else {
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::TypeError {
+                            message: "Can only get payloads from enums.".into(),
+                            src,
+                            span,
+                            label: "Expected an enum here".to_string(),
+                        }));
+                    };
+                    self.stack.push(instance.payload);
+                }
                 Opcode::Call => {
                     let arg_count = self.read_byte() as usize;
                     let callee_pos = self.stack.len() - 1 - arg_count;

@@ -3,6 +3,23 @@ use rapidhash::fast::RapidHashMap as HashMap;
 use crate::{bytecode::{EnumInstance, Function}, Value};
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct EnumDefinition {
+    pub name: String,
+    pub variants: HashMap<String, u8>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Object {
+    String(String),
+    Function(Box<Function>),
+    Enum(EnumInstance),
+    Vector(Vec<crate::bytecode::Value>),
+    Class(ObjectClass),
+    Instance(ObjectInstance),
+    EnumDef(EnumDefinition), 
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct ObjectClass {
     pub name: String,
     // We can store field names for runtime checks later.
@@ -19,17 +36,6 @@ pub struct ObjectInstance {
 #[derive(Debug, Default, Clone)]
 pub struct Heap {
     pub objects: Vec<Object>,
-}
-
-// Represents any value that lives on the heap.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Object {
-    String(String),
-    Function(Box<Function>),
-    Enum(EnumInstance),
-    Vector(Vec<crate::bytecode::Value>),
-    Class(ObjectClass),     
-    Instance(ObjectInstance), 
 }
 
 impl Heap {

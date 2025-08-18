@@ -2,11 +2,10 @@ use std::sync::Arc;
 
 use crate::bytecode::{Chunk, Opcode, Value};
 use crate::heap::Heap;
-use crate::vm::RuntimeError;
 use crate::{CLI, PlRwLock, ast, bytecode};
 use crate::{DebugLvl, ast::*, heap};
 use miette::{Diagnostic, NamedSource, SourceSpan};
-use rapidhash::fast::RapidHashMap as HashMap;
+use rapidhash::fast::{HashMapExt, RapidHashMap as HashMap};
 use thiserror::Error;
 
 #[derive(Error, Debug, Diagnostic)]
@@ -166,6 +165,7 @@ pub struct Compiler<'a> {
     pub named_source: NamedSource<String>,
     pub builtins: HashMap<String, BuiltinFunction>,
     pub object_definitions: HashMap<String, Arc<ObjectDefinition>>,
+    pub enum_definitions: HashMap<String, Arc<heap::EnumDefinition>>,
 }
 
 impl<'a> Compiler<'a> {
@@ -189,6 +189,7 @@ impl<'a> Compiler<'a> {
             last_span: (0, 0).into(),
             named_source: NamedSource::new(file_name, source.to_string()),
             builtins,
+            enum_definitions: HashMap::default(),
         }
     }
 
@@ -314,6 +315,7 @@ impl<'a> Compiler<'a> {
             named_source: self.named_source.clone(),
             builtins: self.builtins.clone(),
             object_definitions: self.object_definitions.clone(),
+            enum_definitions: self.enum_definitions.clone(),
         };
 
         // --- Stage 3: Compile the function body using the new context ---
@@ -438,6 +440,8 @@ impl<'a> Compiler<'a> {
                 }
                 self.end_scope(span);
             }
+            Statement::EnumDeclaration(decl) => self.compile_enum_declaration(decl)?,
+            Statement::Match(match_stmt) => self.compile_match_statement(match_stmt)?,
             Statement::Let(ls) => {
                 if self.scope_depth > 0 {
                     self.add_local(ls.name.name.clone(), ls.name.span, ls.mutable)?;
@@ -516,7 +520,7 @@ impl<'a> Compiler<'a> {
 
                 // 4. Emit the SetField opcode.
                 self.chunk.write_byte(Opcode::SetField as u8, assign.span);
-                self.chunk.write_byte(const_idx as u8, assign.span); // NOTE: Assuming index fits in one byte for now.
+                self.chunk.write_byte(const_idx as u8, assign.span);
 
                 // 5. Assignment is a statement, so pop the result.
                 self.chunk.write_byte(Opcode::Pop as u8, assign.span);
@@ -653,6 +657,85 @@ impl<'a> Compiler<'a> {
                 }
                 self.chunk.write_byte(Opcode::Return as u8, span);
             }
+        }
+        Ok(())
+    }
+
+    fn compile_enum_declaration(
+        &mut self,
+        decl: EnumDeclarationStatement,
+    ) -> miette::Result<(), CompilerError> {
+        let mut variants = HashMap::with_capacity(decl.variants.len());
+        for (i, variant) in decl.variants.iter().enumerate() {
+            // --- FIX: Clone the name to give ownership to the HashMap ---
+            variants.insert(variant.name.name.clone(), i as u8);
+        }
+
+        let definition = heap::EnumDefinition {
+            name: decl.name.name.clone(),
+            variants,
+        };
+        self.enum_definitions
+            .insert(decl.name.name.clone(), Arc::new(definition.clone()));
+
+        let enum_def_obj = heap::Object::EnumDef(definition);
+        let obj_idx = self.heap.add_object(enum_def_obj);
+        let const_idx = self.chunk.add_constant(Value::Object(obj_idx));
+        self.emit_constant(const_idx, decl.span);
+        self.define_variable(&decl.name, false);
+        Ok(())
+    }
+
+    fn compile_match_statement(
+        &mut self,
+        stmt: MatchStatement,
+    ) -> miette::Result<(), CompilerError> {
+        self.compile_expression(stmt.expression)?;
+        let mut end_jumps = vec![];
+
+        for arm in stmt.arms {
+            let enum_def = self
+                .enum_definitions
+                .get(&arm.pattern.enum_name.name)
+                .unwrap();
+            let expected_tag = *enum_def
+                .variants
+                // --- FIX: get() now takes &String, not &str ---
+                .get(&arm.pattern.variant_name.name)
+                .unwrap();
+
+            self.chunk.write_byte(Opcode::Dup as u8, arm.pattern.span);
+            self.chunk
+                .write_byte(Opcode::GetEnumTag as u8, arm.pattern.span);
+            let tag_idx = self.chunk.add_constant(Value::Num(expected_tag as f64));
+            self.emit_constant(tag_idx, arm.pattern.span);
+            self.chunk.write_byte(Opcode::Equal as u8, arm.pattern.span);
+
+            let jump_if_not_match = self.emit_jump(Opcode::JumpIfFalse, arm.pattern.span);
+            self.chunk.write_byte(Opcode::Pop as u8, arm.pattern.span); // Pop bool
+
+            self.begin_scope();
+            if let Some(binding) = arm.pattern.binding {
+                self.chunk
+                    .write_byte(Opcode::GetEnumPayload as u8, binding.span);
+                self.add_local(binding.name.clone(), binding.span, false)?;
+            } else {
+                self.chunk.write_byte(Opcode::Pop as u8, arm.pattern.span); // Pop duplicated enum
+            }
+
+            for statement in arm.body {
+                self.compile_statement(statement)?;
+            }
+            self.end_scope(arm.span);
+
+            end_jumps.push(self.emit_jump(Opcode::Jump, arm.span));
+            self.patch_jump(jump_if_not_match);
+            self.chunk.write_byte(Opcode::Pop as u8, arm.pattern.span); // Pop original if jump is taken
+        }
+
+        self.chunk.write_byte(Opcode::Pop as u8, stmt.span); // Pop original matched value
+        for jump in end_jumps {
+            self.patch_jump(jump);
         }
         Ok(())
     }
@@ -852,17 +935,29 @@ impl<'a> Compiler<'a> {
                 );
             }
             Expression::Path(path_expr) => {
-                // A Path expression like `user::new` is almost always immediately
-                // followed by `(...)` to become a function call. The parser handles
-                // wrapping the `Path` inside a `FunctionCall` expression.
-                //
-                // If the compiler sees a "raw" Path, it means we have code like:
-                // let my_func = user::new;
-                //
-                // This is for treating functions as first-class values.
-                // We haven't implemented that yet, so for now, this is an error.
-                // We'll throw a temporary `todo!()` to make the code compile.
-                todo!("First-class functions (raw path expressions) are not yet implemented");
+                // 1. Check if the base of the path (e.g., `icecream`) is a known enum definition.
+                if let Some(enum_def) = self.enum_definitions.get(&path_expr.base.name).cloned() {
+                    // 2. If it is, find the specific variant's tag (e.g., `vanilla` -> `0`).
+                    if let Some(tag) = enum_def.variants.get(&path_expr.member.name) {
+                        // 3. Variants without payloads use `null` as their payload.
+                        // We push this value onto the stack first.
+                        let null_idx = self.chunk.add_constant(Value::Null);
+                        self.emit_constant(null_idx, path_expr.span);
+
+                        // 4. Emit the opcode to build the enum instance.
+                        self.chunk
+                            .write_byte(Opcode::BuildEnum as u8, path_expr.span);
+                        // 5. Write the tag as the operand for the opcode.
+                        self.chunk.write_byte(*tag, path_expr.span);
+
+                        // We're done compiling this expression.
+                        return Ok(());
+                    }
+                }
+
+                // If the path was not a valid enum variant, it might be a first-class function
+                // or another feature in the future. For now, we'll keep a more specific panic.
+                todo!("Path expressions for non-enum types are not yet implemented");
             }
             Expression::Identifier(id) => {
                 let (location, _) = self.resolve_symbol(&id.name).ok_or_else(|| {
