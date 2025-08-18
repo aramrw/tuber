@@ -44,7 +44,7 @@ pub enum CompilerError {
 
     #[error("Ambiguous construction for object '{object_name}'.")]
     #[diagnostic(help(
-        "This object has fields with duplicate types. You must use named arguments for at least the ambiguous fields to resolve the ambiguity."
+        "Fields with duplicate types. \nYou must name fields for at least the ambiguous fields."
     ))]
     AmbiguousObjectConstruction {
         object_name: String,
@@ -178,6 +178,19 @@ impl<'a> Compiler<'a> {
             last_span: (0, 0).into(),
             named_source: NamedSource::new(file_name, source.to_string()),
             builtins,
+        }
+    }
+
+    /// A simple helper to infer the type name of a literal expression.
+    /// This is a simplified form of type checking for constructor validation.
+    fn infer_expression_type(&self, expr: &Expression) -> Option<&'static str> {
+        match expr {
+            Expression::NumLiteral(_) => Some("num"),
+            Expression::StringLiteral(_) => Some("string"),
+            Expression::BoolLiteral(_) => Some("bool"),
+            // We can't know the type of variables or function calls at this stage,
+            // so we return None. A full type-checker would handle this.
+            _ => None,
         }
     }
 
@@ -721,8 +734,6 @@ impl<'a> Compiler<'a> {
                     })?
                     .clone();
 
-                // --- Step 2: Validate the constructor call based on your rules ---
-                // (This is a simplified validation. A real one would be more complex)
                 let mut field_type_counts: HashMap<String, usize> = HashMap::default();
                 for (_, type_name) in &definition.fields {
                     *field_type_counts.entry(type_name.clone()).or_insert(0) += 1;
@@ -733,20 +744,23 @@ impl<'a> Compiler<'a> {
                     .map(|(name, _)| name)
                     .collect();
 
-                // Simple validation: If there are ambiguous types, we must not have positional args.
-                // A full implementation would be more nuanced as per your spec.
-                let has_positional_args = new_expr
-                    .arguments
-                    .iter()
-                    .any(|arg| matches!(arg, ast::ObjectInitializer::Positional(_)));
-                if !ambiguous_types.is_empty() && has_positional_args {
-                    // You can enhance this check later to allow the mixed positional/named style.
-                    // For now, we'll throw our new, specific error.
-                    return Err(CompilerError::AmbiguousObjectConstruction {
-                        object_name: definition.name.clone(),
-                        span: new_expr.span,
-                        src: self.named_source.clone(),
-                    });
+                // 2. Now, only check the POSITIONAL arguments.
+                if !ambiguous_types.is_empty() {
+                    for arg in &new_expr.arguments {
+                        if let ast::ObjectInitializer::Positional(value_expr) = arg {
+                            // 3. Infer the type of the positional argument's value.
+                            if let Some(inferred_type) = self.infer_expression_type(value_expr) {
+                                // 4. If its type is one of the ambiguous types, then it's an error.
+                                if ambiguous_types.contains(inferred_type) {
+                                    return Err(CompilerError::AmbiguousObjectConstruction {
+                                        object_name: definition.name.clone(),
+                                        span: value_expr.span(), // Point directly at the ambiguous value!
+                                        src: self.named_source.clone(),
+                                    });
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // --- Step 3: Generate Bytecode ---
