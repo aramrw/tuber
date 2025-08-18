@@ -183,6 +183,11 @@ impl<'a> VM<'a> {
                     })?;
                     self.stack.push(value);
                 }
+                Opcode::Leq => {
+                    let b = self.pop_number()?;
+                    let a = self.pop_number()?;
+                    self.stack.push(Value::Bool(a <= b));
+                }
                 // --- FIX: Implement GetEnumTag opcode ---
                 Opcode::GetEnumTag => {
                     let enum_val = self.stack.last().cloned().ok_or_else(|| {

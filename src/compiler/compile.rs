@@ -1025,6 +1025,7 @@ impl<'a> Compiler<'a> {
                     BinaryOperator::Lt => self.chunk.write_byte(Opcode::Less as u8, op_span),
                     BinaryOperator::Gt => self.chunk.write_byte(Opcode::Greater as u8, op_span),
                     BinaryOperator::Geq => self.chunk.write_byte(Opcode::Geq as u8, op_span),
+                    BinaryOperator::Leq => self.chunk.write_byte(Opcode::Leq as u8, op_span),
                 }
             }
             Expression::NumLiteral(n) => {

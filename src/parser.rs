@@ -51,6 +51,9 @@ pub enum LanguageToken {
     #[token(".")]
     Dot,
 
+    #[token("<=")]
+    Leq,
+
     #[token("-")]
     Minus,
 
@@ -1299,6 +1302,18 @@ impl<'a> Parser<'a> {
                     expr = Expression::Binary(BinaryExpression {
                         left: Box::new(expr),
                         operator: BinaryOperator::Geq,
+                        right: Box::new(right),
+                        span,
+                    });
+                    continue;
+                }
+                Some((LanguageToken::Leq, _)) => {
+                    self.advance();
+                    let right = self.parse_addition_expression()?;
+                    let span = combine_spans(expr.span(), right.span());
+                    expr = Expression::Binary(BinaryExpression {
+                        left: Box::new(expr),
+                        operator: BinaryOperator::Leq,
                         right: Box::new(right),
                         span,
                     });

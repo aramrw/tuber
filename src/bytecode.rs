@@ -9,6 +9,7 @@ pub enum Opcode {
     Constant16,
     GetEnumTag,      
     GetEnumPayload,  
+    Leq,
     Dup,
     Add,
     Subtract,
