@@ -1,14 +1,18 @@
 let GLOBAL = "heap allocated string!";
 
 obj user:
-    name: string
-    age: num
-	gold: num
+    name: string,
+    age: num,
+	gold: num,
 
 num fn main():
 	log("creating a new user...");
 
-    let mut player1 = user{name: "alice", age: 3_059_000, gold: 50};
+    let mut player1 = user {
+		name: "alice", 
+		age: 3_059_000, 
+		gold: 50
+	};
 
     log("welcome, {}", player1.name);
     log("ur age is: {}", player1.age);

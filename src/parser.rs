@@ -379,18 +379,20 @@ impl<'a> Parser<'a> {
             span: name_span,
         };
 
-        // 2. Expect a COLON, not a brace.
+        // 2. Expect a COLON and an INDENT token.
         self.expect(LanguageToken::Colon)?;
-
-        // 3. Expect an INDENT token.
         self.expect(LanguageToken::Indent)?;
 
         let mut fields = Vec::new();
-        // 4. Loop until we find the matching DEDENT token.
+
+        // --- START: MODIFIED PARSING LOOP ---
+
+        // 3. Loop until we find the matching DEDENT token.
         while !self
             .peek()
             .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
         {
+            // Parse one field declaration (e.g., `name: string`)
             let (field_name_tok, field_name_span) = self.expect_identifier()?;
             let field_name = Identifier {
                 name: match field_name_tok {
@@ -399,16 +401,32 @@ impl<'a> Parser<'a> {
                 },
                 span: field_name_span,
             };
-
             let type_annotation = self.parse_type_annotation()?;
-
             fields.push(ast::FieldDeclaration {
                 name: field_name,
                 type_annotation,
             });
-        }
 
-        // 5. Expect the closing DEDENT token.
+            // 4. After a field, we must see either a comma or the end of the block.
+            // If we see a Dedent, the list is over.
+            if self
+                .peek()
+                .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
+            {
+                break;
+            }
+
+            // 5. Otherwise, we MUST find a comma. This makes the comma mandatory
+            // between fields.
+            self.expect(LanguageToken::Comma)?;
+
+            // This structure also naturally handles an optional trailing comma.
+            // If the user adds a comma after the last item, the loop will run again,
+            // the peek for `Dedent` at the top will succeed, and the loop will exit cleanly.
+        }
+        // --- END: MODIFIED PARSING LOOP ---
+
+        // 6. Expect the closing DEDENT token.
         let (_, end_span) = self.expect(LanguageToken::Dedent)?;
 
         Ok(ast::ObjectDeclarationStatement {
