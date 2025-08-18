@@ -84,10 +84,8 @@ impl<'a> VM<'a> {
                     )
                 }
                 Object::Vector(elements) => {
-                    let formatted_elements: Vec<String> = elements
-                        .iter()
-                        .map(|val| self.format_value(val))
-                        .collect();
+                    let formatted_elements: Vec<String> =
+                        elements.iter().map(|val| self.format_value(val)).collect();
                     format!("[{}]", formatted_elements.join(", "))
                 }
             },
@@ -204,6 +202,87 @@ impl<'a> VM<'a> {
                         stack_start: callee_pos + 1,
                     };
                     self.frames.push(new_frame);
+                }
+                Opcode::NewInstance => {
+                    let class_val = self.stack.pop().unwrap();
+                    let Value::Object(class_idx) = class_val else {
+                        /* type error */
+                        return Err(/*...*/);
+                    };
+
+                    let new_instance = Object::Instance(crate::heap::ObjectInstance {
+                        class_idx,
+                        fields: HashMap::default(),
+                    });
+
+                    let instance_idx = self.heap.add_object(new_instance);
+                    self.stack.push(Value::Object(instance_idx));
+                }
+                Opcode::GetField => {
+                    let const_idx = self.read_byte() as usize; // Or read_u16
+                    let field_name_val = self.read_constant(const_idx).clone();
+
+                    let instance_val = self.stack.pop().unwrap();
+
+                    let Value::Object(instance_idx) = instance_val else {
+                        /* type error */
+                        return Err(/*...*/);
+                    };
+                    let Value::Object(field_name_obj_idx) = field_name_val else {
+                        /* type error */
+                        return Err(/*...*/);
+                    };
+
+                    let field_name =
+                        if let Object::String(s) = &self.heap.objects[field_name_obj_idx] {
+                            s
+                        } else {
+                            /* error */
+                            return Err(/*...*/);
+                        };
+
+                    if let Object::Instance(instance) = &self.heap.objects[instance_idx] {
+                        let value = instance
+                            .fields
+                            .get(field_name)
+                            .cloned()
+                            .unwrap_or(Value::Null);
+                        self.stack.push(value);
+                    } else {
+                        // Error: tried to access field on non-instance
+                        return Err(/*...*/);
+                    }
+                }
+                Opcode::SetField => {
+                    let const_idx = self.read_byte() as usize; // Or read_u16
+                    let field_name_val = self.read_constant(const_idx).clone();
+
+                    let instance_val = self.stack.pop().unwrap();
+                    let value_to_set = self.stack.pop().unwrap(); // The value is below the instance on the stack
+
+                    let Value::Object(instance_idx) = instance_val else {
+                        /* type error */
+                        return Err(/*...*/);
+                    };
+                    let Value::Object(field_name_obj_idx) = field_name_val else {
+                        /* type error */
+                        return Err(/*...*/);
+                    };
+
+                    let field_name =
+                        if let Object::String(s) = &self.heap.objects[field_name_obj_idx] {
+                            s.clone()
+                        } else {
+                            /* error */
+                            return Err(/*...*/);
+                        };
+
+                    if let Object::Instance(instance) = &mut self.heap.objects[instance_idx] {
+                        instance.fields.insert(field_name, value_to_set);
+                    } else {
+                        // Error: tried to set field on non-instance
+                        return Err(/*...*/);
+                    }
                 }
                 Opcode::BuildEnum => {
                     let tag = self.read_byte();

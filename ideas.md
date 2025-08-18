@@ -22,11 +22,11 @@ fn compress_imgs(paths: [path; 5]): res<null>
 ___________________________________________________
 
 ```rust
-// thiserror translated  
-core::terror;
-enum ares<t>:
-  <t> ok
-  <dyn error> e
+// thiserror from rust
+#[dv(display)]
+enum anyresult<T>:
+  ok: T,
+  error: dyn error,
 
 #[dv(terror)]
 enum math_error:
@@ -34,13 +34,32 @@ enum math_error:
   by_zero(x),
 ```
 ```rust
-ares<usize> fn divide(x, by):
-  if by == 0: -> e(by_zero);
+anyresult<usize> fn divide(x, by):
+  if by == 0: -> e(math_error::by_zero);
   else -> x / by;
 
-fn main(): ares<!>
+anyresult<!> fn main(): 
   let by = 0;
-  ares<usize> divide(5, by)?;
-  // [main.p<7>] "can't div {x} by 0"
-ok(!);
+  // [main.p<7>] "[panic] can't div {x} by 0"
+  anyresult<usize> divide(5, by)?;
+```
+
+match theory
+```rust
+num fn main()
+    let mut said_yes = false;
+
+    while: !said_yes:
+        str res = core::fs::rl()!; 
+
+        match res ? 
+            "yes": 
+                log("said 'yes' ..");
+                said_yes = !said_yes
+            "no": 
+                log("try again..");
+            _: 
+            log("just say yes ..");
+
+-> 0;
 ```

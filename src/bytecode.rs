@@ -38,6 +38,9 @@ pub enum Opcode {
     TypeOf,
     BuildEnum,
     BuildVector,
+    NewInstance,
+    GetField,
+    SetField,
 }
 
 // And this is the struct we let rustc optimize.

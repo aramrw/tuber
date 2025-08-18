@@ -1,4 +1,19 @@
-use crate::bytecode::{EnumInstance, Function};
+use rapidhash::fast::RapidHashMap as HashMap;
+
+use crate::{bytecode::{EnumInstance, Function}, Value};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObjectClass {
+    pub name: String,
+    // We can store field names for runtime checks later.
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObjectInstance {
+    /// a pointer to the objectclass on the heap
+    pub class_idx: usize,
+    pub fields: HashMap<String, Value>,
+}
 
 // The Heap now owns a single, unified list of all objects.
 #[derive(Debug, Default, Clone)]
@@ -13,6 +28,8 @@ pub enum Object {
     Function(Box<Function>),
     Enum(EnumInstance),
     Vector(Vec<crate::bytecode::Value>),
+    Class(ObjectClass),     
+    Instance(ObjectInstance), 
 }
 
 impl Heap {

@@ -1,5 +1,6 @@
 use crate::bytecode::{Chunk, Opcode, Value};
 use crate::heap::Heap;
+use crate::vm::RuntimeError;
 use crate::{CLI, bytecode};
 use crate::{DebugLvl, ast::*, heap};
 use miette::{Diagnostic, NamedSource, SourceSpan};
@@ -410,6 +411,39 @@ impl<'a> Compiler<'a> {
                 self.compile_expression(ls.value)?;
                 self.define_variable(&ls.name, ls.mutable);
             }
+            Statement::ObjectDeclaration(decl) => {
+                // 1. Create a runtime representation of the class.
+                let class_obj = heap::Object::Class(heap::ObjectClass {
+                    name: decl.name.name.clone(),
+                });
+                // 2. Add it to the heap and get its index.
+                let obj_idx = self.heap.add_object(class_obj);
+                // 3. Add that index to the constant pool.
+                let const_idx = self.chunk.add_constant(Value::Object(obj_idx));
+                // 4. Emit code to load the constant...
+                self.emit_constant(const_idx, decl.span);
+                // 5. ...and define it as a global variable.
+                self.define_variable(&decl.name, false);
+            }
+            Statement::MemberAssignment(assign) => {
+                // 1. Compile the value to be assigned. It's now on top of the stack.
+                self.compile_expression(assign.value)?;
+                // 2. Compile the object whose field is being set.
+                self.compile_expression(*assign.object)?;
+                // 3. Add the field name as a string constant.
+                let field_name_obj = heap::Object::String(assign.member.name);
+                let field_name_idx = self.heap.add_object(field_name_obj);
+                let const_idx = self.chunk.add_constant(Value::Object(field_name_idx));
+
+                // 4. Emit the SetField opcode.
+                self.chunk.write_byte(Opcode::SetField as u8, assign.span);
+                self.emit_byte_or_u16_opcode(
+                    Opcode::Constant,
+                    Opcode::Constant16,
+                    const_idx,
+                    assign.span,
+                );
+            }
             // call the fn from "./statements/assignment.rs";
             Statement::Assignment(assign) => self.assignment_statement(assign)?,
             Statement::If(if_stmt) => {
@@ -622,6 +656,38 @@ impl<'a> Compiler<'a> {
                 // Finally, emit the opcode to perform the lookup
                 self.chunk.write_byte(Opcode::Index as u8, index_expr.span);
             }
+            Expression::New(new_expr) => {
+                // 1. Resolve the class name (e.g., "Point") to get the class object.
+                let (location, _) = self.resolve_symbol(&new_expr.name.name).ok_or_else(|| {
+                    return Err(CompilerError::UndefinedVariable {
+                        name: (),
+                        src: (),
+                        span: (),
+                    });
+                })?;
+                self.emit_get_op_for_location(location, &new_expr.name.name, new_expr.name.span);
+
+                // 2. Emit the opcode to create a new instance from the class.
+                self.chunk
+                    .write_byte(Opcode::NewInstance as u8, new_expr.span);
+            }
+            Expression::MemberAccess(ma) => {
+                // 1. Compile the object expression (e.g., `p`).
+                self.compile_expression(*ma.object)?;
+                // 2. Add the member name as a string constant.
+                let member_name_obj = heap::Object::String(ma.member.name);
+                let member_idx = self.heap.add_object(member_name_obj);
+                let const_idx = self.chunk.add_constant(Value::Object(member_idx));
+
+                // 3. Emit GetField opcode followed by the constant index.
+                self.chunk.write_byte(Opcode::GetField as u8, ma.span);
+                self.emit_byte_or_u16_opcode(
+                    Opcode::Constant,
+                    Opcode::Constant16,
+                    const_idx,
+                    ma.span,
+                );
+            }
             Expression::Vector(a) => {
                 let num_elements = a.elements.len();
                 let span = a.span;
@@ -649,7 +715,7 @@ impl<'a> Compiler<'a> {
                 // We haven't implemented that yet, so for now, this is an error.
                 // We'll throw a temporary `todo!()` to make the code compile.
                 todo!("First-class functions (raw path expressions) are not yet implemented");
-            },
+            }
             Expression::Identifier(id) => {
                 let (location, _) = self.resolve_symbol(&id.name).ok_or_else(|| {
                     CompilerError::UndefinedVariable {

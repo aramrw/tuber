@@ -18,8 +18,6 @@ pub struct Parameter {
     pub span: SourceSpan,
 }
 
-
-
 #[derive(Debug, PartialEq, Clone)]
 pub struct LoopStatement {
     pub body: Vec<Statement>,
@@ -63,8 +61,8 @@ pub struct FunctionDeclarationStatement {
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct PathExpression {
-    pub base: Identifier,       
-    pub member: Identifier,     
+    pub base: Identifier,
+    pub member: Identifier,
     pub span: SourceSpan,
 }
 
@@ -72,6 +70,31 @@ pub struct PathExpression {
 pub struct ObjectDeclarationStatement {
     pub name: Identifier,
     pub fields: Vec<FieldDeclaration>,
+    pub span: SourceSpan,
+}
+
+// NEW: For creating an instance, e.g., `Point{}`
+#[derive(Debug, PartialEq, Clone)]
+pub struct NewExpression {
+    pub name: Identifier,
+    // We can add field initializers like `Point{x: 1}` later.
+    // For now, it's always empty.
+    pub span: SourceSpan,
+}
+
+// NEW: For accessing a field, e.g., `p.x`
+#[derive(Debug, PartialEq, Clone)]
+pub struct MemberAccessExpression {
+    pub object: Box<Expression>, // The expression on the left of the dot (e.g., `p_mut`)
+    pub member: Identifier,      // The field name on the right (e.g., `x`)
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct MemberAssignmentStatement {
+    pub object: Box<Expression>,
+    pub member: Identifier,
+    pub value: Expression,
     pub span: SourceSpan,
 }
 
@@ -136,6 +159,8 @@ pub enum Statement {
     While(WhileStatement),
     Block(BlockStatement),
     Function(FunctionDeclarationStatement),
+    ObjectDeclaration(ObjectDeclarationStatement),
+    MemberAssignment(MemberAssignmentStatement),
 }
 
 impl Statement {
@@ -151,6 +176,8 @@ impl Statement {
             Statement::While(s) => s.span,
             Statement::Block(s) => s.span,
             Statement::Function(s) => s.span,
+            Statement::ObjectDeclaration(s) => s.span, 
+            Statement::MemberAssignment(s) => s.span,
         }
     }
 }
@@ -275,6 +302,8 @@ pub enum Expression {
     Index(IndexExpression),
     Vector(VectorLiteral),
     Path(PathExpression),
+    New(NewExpression),
+    MemberAccess(MemberAccessExpression),
 }
 
 impl Expression {
@@ -291,6 +320,8 @@ impl Expression {
             Expression::Index(i) => i.span,
             Expression::Vector(a) => a.span,
             Expression::Path(p) => p.span,
+            Expression::New(n) => n.span,
+            Expression::MemberAccess(m) => m.span,
         }
     }
 }

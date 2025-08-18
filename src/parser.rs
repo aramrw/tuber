@@ -45,6 +45,9 @@ pub enum LanguageToken {
     #[token("\n")]
     Newline,
 
+    #[token(".")]
+    Dot,
+
     Indent,
     Dedent,
 
@@ -348,6 +351,92 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn parse_object_declaration(
+        &mut self,
+    ) -> miette::Result<ast::ObjectDeclarationStatement, ParserError> {
+        let (_, start_span) = self.expect(LanguageToken::Obj)?;
+        let (name_tok, name_span) = self.expect_identifier()?;
+        let name = Identifier {
+            name: match name_tok {
+                LanguageToken::Ident(s) => s,
+                _ => unreachable!(),
+            },
+            span: name_span,
+        };
+
+        self.expect(LanguageToken::LeftBrace)?;
+
+        let mut fields = Vec::new();
+        while !self
+            .peek()
+            .map_or(true, |(t, _)| *t == LanguageToken::RightBrace)
+        {
+            let (field_name_tok, field_name_span) = self.expect_identifier()?;
+            let field_name = Identifier {
+                name: match field_name_tok {
+                    LanguageToken::Ident(s) => s,
+                    _ => unreachable!(),
+                },
+                span: field_name_span,
+            };
+
+            let type_annotation = self.parse_type_annotation()?;
+
+            fields.push(ast::FieldDeclaration {
+                name: field_name,
+                type_annotation,
+            });
+
+            if !self
+                .peek()
+                .map_or(false, |(t, _)| *t == LanguageToken::Comma)
+            {
+                break;
+            }
+            self.expect(LanguageToken::Comma)?;
+        }
+
+        let (_, end_span) = self.expect(LanguageToken::RightBrace)?;
+
+        Ok(ast::ObjectDeclarationStatement {
+            name,
+            fields,
+            span: combine_spans(start_span, end_span),
+        })
+    }
+
+    fn finish_member_assignment(
+        &mut self,
+        target_expr: Expression,
+    ) -> miette::Result<Statement, ParserError> {
+        let (object, member) = match target_expr {
+            Expression::MemberAccess(ma) => (*ma.object, ma.member),
+            _ => {
+                // This is a simplified error. You can make it more specific.
+                return Err(ParserError::UnexpectedToken {
+                    found: LanguageToken::Assign,
+                    expected: None,
+                    expected_msg: "Invalid assignment target.".to_string(),
+                    span: self.peek().unwrap().1,
+                    src: create_named_source(),
+                });
+            }
+        };
+
+        self.expect(LanguageToken::Assign)?;
+        let value = self.parse_expression()?;
+        let (_, end_span) = self.expect(LanguageToken::Semicolon)?;
+
+        Ok(Statement::MemberAssignment(
+            ast::MemberAssignmentStatement {
+                object: Box::new(object),
+                member,
+                value,
+                span: combine_spans(object.span(), end_span),
+            },
+        ))
+    }
+
     fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {
         match self.peek() {
             Some((LanguageToken::Lt, _)) => {
@@ -367,6 +456,12 @@ impl<'a> Parser<'a> {
             Some((LanguageToken::Break, _)) => Ok(Statement::Break(self.parse_break_statement()?)),
             Some((LanguageToken::Let, _)) => Ok(Statement::Let(self.parse_let_statement()?)),
             Some((LanguageToken::If, _)) => Ok(Statement::If(self.parse_if_statement()?)),
+            Some((LanguageToken::Obj, _)) => {
+                // Add this case
+                Ok(Statement::ObjectDeclaration(
+                    self.parse_object_declaration()?,
+                ))
+            }
             Some((LanguageToken::While, _)) => self.parse_while_statement(),
             Some((LanguageToken::Loop, _)) => Ok(Statement::Loop(self.parse_loop_statement()?)),
             Some((LanguageToken::Ident(_), _)) => {
@@ -401,6 +496,14 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let expr = self.parse_expression()?;
+
+                // NEW: Check for member assignment
+                if let Some((LanguageToken::Assign, _)) = self.peek() {
+                    // We have something like `expr = value;`
+                    // We need to ensure `expr` is a valid assignment target (Identifier or MemberAccess)
+                    return self.finish_member_assignment(expr);
+                }
+
                 self.expect(LanguageToken::Semicolon)?;
                 Ok(Statement::Expression(expr))
             }
@@ -1028,6 +1131,26 @@ impl<'a> Parser<'a> {
         Ok(Type::Identifier(identifier))
     }
 
+    fn parse_new_expression(&mut self) -> miette::Result<Expression, ParserError> {
+        let (name_tok, name_span) = self.expect_identifier()?;
+        let name = Identifier {
+            name: match name_tok {
+                LanguageToken::Ident(s) => s,
+                _ => unreachable!(),
+            },
+            span: name_span,
+        };
+        self.expect(LanguageToken::LeftBrace)?;
+        // TODO: Parse field initializers here in the future
+        let (_, end_span) = self.expect(LanguageToken::RightBrace)?;
+
+        let name_span = name.span.clone();
+        Ok(Expression::New(ast::NewExpression {
+            name,
+            span: combine_spans(name_span, end_span),
+        }))
+    }
+
     fn parse_primary_expression(&mut self) -> miette::Result<Expression, ParserError> {
         let span_before_advance = self.current_span();
         let cur = self
@@ -1041,7 +1164,17 @@ impl<'a> Parser<'a> {
         let span = cur.1;
         match tok {
             LanguageToken::Num(n) => Ok(Expression::NumLiteral(NumLiteral { value: n, span })),
-            LanguageToken::Ident(s) => Ok(Expression::Identifier(Identifier { name: s, span })),
+            LanguageToken::Ident(s) => {
+                // NEW: Check if this is an object instantiation
+                if self
+                    .peek()
+                    .map_or(false, |(t, _)| *t == LanguageToken::LeftBrace)
+                {
+                    self.current -= 1; // "un-consume" the ident
+                    return self.parse_new_expression();
+                }
+                Ok(Expression::Identifier(Identifier { name: s, span }))
+            }
             LanguageToken::String(s) => {
                 Ok(Expression::StringLiteral(StringLiteral { value: s, span }))
             }
@@ -1144,6 +1277,28 @@ impl<'a> Parser<'a> {
         }))
     }
 
+    fn finish_member_access(
+        &mut self,
+        object: Expression,
+    ) -> miette::Result<Expression, ParserError> {
+        self.expect(LanguageToken::Dot)?; // Consume '.'
+        let (member_tok, member_span) = self.expect_identifier()?;
+        let member = Identifier {
+            name: match member_tok {
+                LanguageToken::Ident(s) => s,
+                _ => unreachable!(),
+            },
+            span: member_span,
+        };
+
+        let span = combine_spans(object.span(), member.span);
+        Ok(Expression::MemberAccess(ast::MemberAccessExpression {
+            object: Box::new(object),
+            member,
+            span,
+        }))
+    }
+
     fn parse_left_expression(&mut self) -> miette::Result<Expression, ParserError> {
         // 1. Get the initial part of the expression (a variable, a number, etc.)
         let mut expr = self.parse_primary_expression()?;
@@ -1164,6 +1319,10 @@ impl<'a> Parser<'a> {
                     LanguageToken::DoubleColon => {
                         // It's a path. Our new worker will take over.
                         expr = self.finish_path_expression(expr)?;
+                    }
+                    LanguageToken::Dot => {
+                        // Add this case
+                        expr = self.finish_member_access(expr)?;
                     }
                     // If it's none of the above, this expression is complete.
                     _ => break,
