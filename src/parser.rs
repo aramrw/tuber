@@ -354,6 +354,7 @@ impl<'a> Parser<'a> {
     fn parse_object_declaration(
         &mut self,
     ) -> miette::Result<ast::ObjectDeclarationStatement, ParserError> {
+        // 1. Expect `obj` and the identifier, same as before.
         let (_, start_span) = self.expect(LanguageToken::Obj)?;
         let (name_tok, name_span) = self.expect_identifier()?;
         let name = Identifier {
@@ -364,12 +365,17 @@ impl<'a> Parser<'a> {
             span: name_span,
         };
 
-        self.expect(LanguageToken::LeftBrace)?;
+        // 2. Expect a Colon, not a LeftBrace.
+        self.expect(LanguageToken::Colon)?;
+
+        // 3. Expect an Indent token to start the block of fields.
+        self.expect(LanguageToken::Indent)?;
 
         let mut fields = Vec::new();
+        // 4. Loop until we find the matching Dedent token.
         while !self
             .peek()
-            .map_or(true, |(t, _)| *t == LanguageToken::RightBrace)
+            .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
         {
             let (field_name_tok, field_name_span) = self.expect_identifier()?;
             let field_name = Identifier {
@@ -387,16 +393,18 @@ impl<'a> Parser<'a> {
                 type_annotation,
             });
 
-            if !self
+            // Optionally consume a comma if the user adds one, but don't require it.
+            // This makes the parser more flexible.
+            if self
                 .peek()
                 .map_or(false, |(t, _)| *t == LanguageToken::Comma)
             {
-                break;
+                self.advance();
             }
-            self.expect(LanguageToken::Comma)?;
         }
 
-        let (_, end_span) = self.expect(LanguageToken::RightBrace)?;
+        // 5. Expect the closing Dedent token, not a RightBrace.
+        let (_, end_span) = self.expect(LanguageToken::Dedent)?;
 
         Ok(ast::ObjectDeclarationStatement {
             name,
@@ -409,8 +417,9 @@ impl<'a> Parser<'a> {
         &mut self,
         target_expr: Expression,
     ) -> miette::Result<Statement, ParserError> {
-        let (object, member) = match target_expr {
-            Expression::MemberAccess(ma) => (*ma.object, ma.member),
+        // --- FIX START ---
+        let (object_box, member) = match target_expr {
+            Expression::MemberAccess(ma) => (ma.object, ma.member), // Move the Box, not the value inside it
             _ => {
                 // This is a simplified error. You can make it more specific.
                 return Err(ParserError::UnexpectedToken {
@@ -427,14 +436,17 @@ impl<'a> Parser<'a> {
         let value = self.parse_expression()?;
         let (_, end_span) = self.expect(LanguageToken::Semicolon)?;
 
+        let start_span = object_box.span(); // Get span from the expression inside the box
+
         Ok(Statement::MemberAssignment(
             ast::MemberAssignmentStatement {
-                object: Box::new(object),
+                object: object_box, // Assign the box directly
                 member,
                 value,
-                span: combine_spans(object.span(), end_span),
+                span: combine_spans(start_span, end_span),
             },
         ))
+        // --- FIX END ---
     }
 
     fn parse_statement(&mut self) -> miette::Result<Statement, ParserError> {

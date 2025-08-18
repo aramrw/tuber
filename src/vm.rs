@@ -88,6 +88,17 @@ impl<'a> VM<'a> {
                         elements.iter().map(|val| self.format_value(val)).collect();
                     format!("[{}]", formatted_elements.join(", "))
                 }
+                Object::Class(class) => format!("<class {}>", class.name),
+                Object::Instance(instance) => {
+                    // Look up the class name from the heap using the stored index
+                    if let Some(Object::Class(class_obj)) =
+                        self.heap.objects.get(instance.class_idx)
+                    {
+                        format!("<{} instance>", class_obj.name)
+                    } else {
+                        "<unknown instance>".to_string()
+                    }
+                }
             },
         }
     }
@@ -204,11 +215,27 @@ impl<'a> VM<'a> {
                     self.frames.push(new_frame);
                 }
                 Opcode::NewInstance => {
-                    let class_val = self.stack.pop().unwrap();
+                    let class_val = self.stack.pop().unwrap(); // Should be safe if compiler is correct
                     let Value::Object(class_idx) = class_val else {
-                        /* type error */
-                        return Err(/*...*/);
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::TypeError {
+                            message: "Cannot instantiate a non-class type.".into(),
+                            src,
+                            span,
+                            label: "Expected a class here".to_string(),
+                        }));
                     };
+
+                    // Also check if the object at that index is actually a Class
+                    if !matches!(&self.heap.objects[class_idx], Object::Class(_)) {
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::TypeError {
+                            message: "Cannot instantiate a non-class type.".into(),
+                            src,
+                            span,
+                            label: "Expected a class here".to_string(),
+                        }));
+                    }
 
                     let new_instance = Object::Instance(crate::heap::ObjectInstance {
                         class_idx,
@@ -225,21 +252,35 @@ impl<'a> VM<'a> {
                     let instance_val = self.stack.pop().unwrap();
 
                     let Value::Object(instance_idx) = instance_val else {
-                        /* type error */
-                        return Err(/*...*/);
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::TypeError {
+                            message: "Only instances have fields.".into(),
+                            src,
+                            span,
+                            label: "This is not an instance".to_string(),
+                        }));
                     };
                     let Value::Object(field_name_obj_idx) = field_name_val else {
-                        /* type error */
-                        return Err(/*...*/);
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::GeneralError {
+                            message: "Compiler error: field name was not a string constant.".into(),
+                            src,
+                            span,
+                        }));
                     };
 
-                    let field_name =
-                        if let Object::String(s) = &self.heap.objects[field_name_obj_idx] {
-                            s
-                        } else {
-                            /* error */
-                            return Err(/*...*/);
-                        };
+                    let field_name = if let Object::String(s) =
+                        &self.heap.objects[field_name_obj_idx]
+                    {
+                        s
+                    } else {
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::GeneralError {
+                            message: "Compiler error: field name was not a string constant.".into(),
+                            src,
+                            span,
+                        }));
+                    };
 
                     if let Object::Instance(instance) = &self.heap.objects[instance_idx] {
                         let value = instance
@@ -249,39 +290,67 @@ impl<'a> VM<'a> {
                             .unwrap_or(Value::Null);
                         self.stack.push(value);
                     } else {
-                        // Error: tried to access field on non-instance
-                        return Err(/*...*/);
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::TypeError {
+                            message: "Only instances have fields.".into(),
+                            src,
+                            span,
+                            label: "This is not an instance".to_string(),
+                        }));
                     }
                 }
                 Opcode::SetField => {
                     let const_idx = self.read_byte() as usize; // Or read_u16
                     let field_name_val = self.read_constant(const_idx).clone();
 
+                    // The stack has [..., instance, value]
+                    let value_to_set = self.stack.pop().unwrap();
                     let instance_val = self.stack.pop().unwrap();
-                    let value_to_set = self.stack.pop().unwrap(); // The value is below the instance on the stack
 
                     let Value::Object(instance_idx) = instance_val else {
-                        /* type error */
-                        return Err(/*...*/);
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::TypeError {
+                            message: "Only instances have fields.".into(),
+                            src,
+                            span,
+                            label: "This is not an instance".to_string(),
+                        }));
                     };
                     let Value::Object(field_name_obj_idx) = field_name_val else {
-                        /* type error */
-                        return Err(/*...*/);
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::GeneralError {
+                            message: "Compiler error: field name was not a string constant.".into(),
+                            src,
+                            span,
+                        }));
                     };
 
-                    let field_name =
-                        if let Object::String(s) = &self.heap.objects[field_name_obj_idx] {
-                            s.clone()
-                        } else {
-                            /* error */
-                            return Err(/*...*/);
-                        };
+                    let field_name = if let Object::String(s) =
+                        &self.heap.objects[field_name_obj_idx]
+                    {
+                        s.clone()
+                    } else {
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::GeneralError {
+                            message: "Compiler error: field name was not a string constant.".into(),
+                            src,
+                            span,
+                        }));
+                    };
 
                     if let Object::Instance(instance) = &mut self.heap.objects[instance_idx] {
                         instance.fields.insert(field_name, value_to_set);
+                        // After setting a field, the value should be pushed back onto the stack
+                        // so that assignment can be used as an expression (e.g., a = b = 5).
+                        self.stack.push(value_to_set);
                     } else {
-                        // Error: tried to set field on non-instance
-                        return Err(/*...*/);
+                        let (src, span) = self.get_context();
+                        return Err(self.error(RuntimeError::TypeError {
+                            message: "Only instances have fields.".into(),
+                            src,
+                            span,
+                            label: "This is not an instance".to_string(),
+                        }));
                     }
                 }
                 Opcode::BuildEnum => {

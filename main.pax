@@ -6,7 +6,21 @@ num fn add(x: num, y: num):
 let VEC: vec = ["hello", "world"];
 log(VEC);
 
+obj user:
+    name: string
+    age: num
+
 num fn main():
+	log("Creating a new user...");
+
+    let mut player1 = user{};
+
+    player1.name = "Alice";
+    player1.age = 30;
+
+    log("Welcome,", player1.name);
+    log("Your age is:", player1.age);
+
     let mut res = add(5, 5);
 	while res < 500000:
 		res += 1;

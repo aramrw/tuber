@@ -426,10 +426,11 @@ impl<'a> Compiler<'a> {
                 self.define_variable(&decl.name, false);
             }
             Statement::MemberAssignment(assign) => {
-                // 1. Compile the value to be assigned. It's now on top of the stack.
-                self.compile_expression(assign.value)?;
-                // 2. Compile the object whose field is being set.
+                // 1. Compile the object whose field is being set.
                 self.compile_expression(*assign.object)?;
+                // 2. Compile the value to be assigned.
+                self.compile_expression(assign.value)?;
+
                 // 3. Add the field name as a string constant.
                 let field_name_obj = heap::Object::String(assign.member.name);
                 let field_name_idx = self.heap.add_object(field_name_obj);
@@ -437,12 +438,10 @@ impl<'a> Compiler<'a> {
 
                 // 4. Emit the SetField opcode.
                 self.chunk.write_byte(Opcode::SetField as u8, assign.span);
-                self.emit_byte_or_u16_opcode(
-                    Opcode::Constant,
-                    Opcode::Constant16,
-                    const_idx,
-                    assign.span,
-                );
+                self.chunk.write_byte(const_idx as u8, assign.span); // NOTE: Assuming index fits in one byte for now.
+
+                // 5. Assignment is a statement, so pop the result.
+                self.chunk.write_byte(Opcode::Pop as u8, assign.span);
             }
             // call the fn from "./statements/assignment.rs";
             Statement::Assignment(assign) => self.assignment_statement(assign)?,
@@ -658,13 +657,15 @@ impl<'a> Compiler<'a> {
             }
             Expression::New(new_expr) => {
                 // 1. Resolve the class name (e.g., "Point") to get the class object.
+                // --- FIX START ---
                 let (location, _) = self.resolve_symbol(&new_expr.name.name).ok_or_else(|| {
-                    return Err(CompilerError::UndefinedVariable {
-                        name: (),
-                        src: (),
-                        span: (),
-                    });
+                    CompilerError::UndefinedVariable {
+                        name: new_expr.name.name.clone(),
+                        span: new_expr.name.span,
+                        src: self.named_source.clone(),
+                    }
                 })?;
+                // --- FIX END ---
                 self.emit_get_op_for_location(location, &new_expr.name.name, new_expr.name.span);
 
                 // 2. Emit the opcode to create a new instance from the class.
