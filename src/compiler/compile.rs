@@ -289,7 +289,7 @@ impl<'a> Compiler<'a> {
             last_span: func.span,
             named_source: self.named_source.clone(),
             builtins: self.builtins.clone(),
-            object_definitions: HashMap::default(),
+            object_definitions: self.object_definitions.clone(),
         };
 
         // --- Stage 3: Compile the function body using the new context ---
@@ -804,7 +804,7 @@ impl<'a> Compiler<'a> {
 
                     // SetField leaves the assigned value on the stack. We need to pop it
                     // to get back to our instance for the next field assignment.
-                    self.chunk.write_byte(Opcode::Pop as u8, new_expr.span);
+                    //self.chunk.write_byte(Opcode::Pop as u8, new_expr.span);
                 }
             }
 

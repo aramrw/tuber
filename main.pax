@@ -1,26 +1,14 @@
 let GLOBAL = "heap allocated string!";
 
-num fn add(x: num, y: num): 
-	-> x + y;
-
-let VEC: vec = ["hello", "world"];
-log(VEC);
-
 obj user:
     name: string
     age: num
+	gold: num
 
 num fn main():
 	log("creating a new user...");
 
-    let mut player1 = user{"alice", 30};
+    let mut player1 = user{"alice", 3_059_000, 50};
 
     log("welcome, {}", player1.name);
     log("ur age is: {}", player1.age);
-
-    let mut res = add(5, 5);
-	while res < 1_000_000:
-		res += 1;
-	
-	log(res);
-	-> 0;		

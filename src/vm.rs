@@ -340,9 +340,11 @@ impl<'a> VM<'a> {
 
                     if let Object::Instance(instance) = &mut self.heap.objects[instance_idx] {
                         instance.fields.insert(field_name, value_to_set);
-                        // After setting a field, the value should be pushed back onto the stack
-                        // so that assignment can be used as an expression (e.g., a = b = 5).
-                        self.stack.push(value_to_set);
+
+                        // --- THE FIX ---
+                        // Was: self.stack.push(value_to_set);
+                        // Now, push the INSTANCE back onto the stack, not the value.
+                        self.stack.push(instance_val);
                     } else {
                         let (src, span) = self.get_context();
                         return Err(self.error(RuntimeError::TypeError {
