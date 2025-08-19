@@ -7,10 +7,10 @@ use miette::{NamedSource, SourceSpan};
 use crate::SOURCE_CONTEXT;
 use crate::ast::{
     self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator,
-    BreakStatement, EnumDeclarationStatement, Expression, FunctionCallExpression,
+    BreakStatement, EnumDeclarationStatement, Expression, FloatLiteral, FunctionCallExpression,
     GroupedExpression, Identifier, IfStatement, IndexExpression, LetStatement, LoopStatement,
-    MatchStatement, MemberAssignmentStatement, FloatLiteral, Program, ReturnStatement, Statement,
-    StringLiteral, Type, VariantDeclaration, WhileStatement,
+    MatchStatement, MemberAssignmentStatement, Program, ReturnStatement, Statement, StringLiteral,
+    Type, VariantDeclaration, WhileStatement,
 };
 
 fn unescape_string(s: &str) -> String {
@@ -51,6 +51,9 @@ pub enum LanguageToken {
 
     #[token(".")]
     Dot,
+
+    #[token("impl")]
+    Impl,
 
     #[token("<=")]
     Leq,
@@ -298,6 +301,38 @@ impl<'a> Parser<'a> {
             // This is the key change that fixes the bug.
             Ok(vec![])
         }
+    }
+
+    fn parse_impl_statement(&mut self) -> miette::Result<ast::ImplStatement, ParserError> {
+        let (_, start_span) = self.expect(LanguageToken::Impl)?;
+        let (name_tok, name_span) = self.expect_identifier()?;
+        let name = Identifier {
+            name: name_tok.try_into_string().unwrap(),
+            span: name_span,
+        };
+
+        self.expect(LanguageToken::Colon)?;
+        self.expect(LanguageToken::Indent)?;
+
+        let mut methods = Vec::new();
+        while !self
+            .peek()
+            .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
+        {
+            // Here, we parse what's inside the block. It must be a function.
+            // We'll mark its kind as 'Method'.
+            let mut func_stmt = self.parse_function_statement()?;
+            func_stmt.kind = ast::FunctionKind::Method;
+            methods.push(func_stmt);
+        }
+
+        let (_, end_span) = self.expect(LanguageToken::Dedent)?;
+
+        Ok(ast::ImplStatement {
+            name,
+            methods,
+            span: combine_spans(start_span, end_span),
+        })
     }
 
     fn parse_unary_expression(&mut self) -> miette::Result<Expression, ParserError> {
@@ -729,6 +764,9 @@ impl<'a> Parser<'a> {
             }
             Some(LanguageToken::Return) => {
                 return Ok(Statement::Return(self.parse_return_statement()?));
+            }
+            Some(LanguageToken::Impl) => {
+                return Ok(Statement::Impl(self.parse_impl_statement()?));
             }
             Some(LanguageToken::Break) => {
                 return Ok(Statement::Break(self.parse_break_statement()?));

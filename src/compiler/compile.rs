@@ -570,6 +570,18 @@ impl<'a> Compiler<'a> {
                 }
                 self.end_scope(span);
             }
+            Statement::Impl(impl_stmt) => {
+                // <--- ADD THIS ENTIRE MATCH ARM
+                let type_name = impl_stmt.name.name;
+                for mut method in impl_stmt.methods {
+                    // Mangle the name: `len` becomes `Vector::len`
+                    let mangled_name = format!("{}::{}", type_name, method.name.name);
+                    method.name.name = mangled_name;
+
+                    // Now compile it like a regular function statement
+                    self.compile_function_statement(method)?;
+                }
+            }
             Statement::EnumDeclaration(decl) => self.compile_enum_declaration(decl)?,
             Statement::Match(match_stmt) => self.compile_match_statement(match_stmt)?,
             Statement::Let(ls) => {

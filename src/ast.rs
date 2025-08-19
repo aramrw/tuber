@@ -11,6 +11,13 @@ pub struct Program {
 }
 
 #[derive(Debug, PartialEq, Clone)]
+pub struct ImplStatement {
+    pub name: Identifier, // the type being implemented (e.g., 'point')
+    pub methods: Vec<FunctionDeclarationStatement>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
 pub enum Expression {
     Binary(BinaryExpression),
     Identifier(Identifier),
@@ -257,6 +264,7 @@ pub enum Statement {
     MemberAssignment(MemberAssignmentStatement),
     EnumDeclaration(EnumDeclarationStatement),
     Match(MatchStatement),
+    Impl(ImplStatement),
 }
 
 impl Statement {
@@ -276,6 +284,7 @@ impl Statement {
             Statement::MemberAssignment(s) => s.span,
             Statement::EnumDeclaration(s) => s.span,
             Statement::Match(s) => s.span,
+            Statement::Impl(s) => s.span,
         }
     }
 }

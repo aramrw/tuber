@@ -1,5 +1,16 @@
 // main.pax
 
+enum color:
+	red,
+	white("#fff")
+
 fn main():
 	let chars = ["test"];
 	log(chars);
+
+	let RED = ::color;
+
+	match item ?
+		white(hex): log("{}", hex),
+	_: 
+		log("unknown color"),
