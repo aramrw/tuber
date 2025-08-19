@@ -7,9 +7,13 @@ use num_derive::{FromPrimitive, ToPrimitive};
 pub enum Opcode {
     Constant,
     Constant16,
+    GetEnumTag,      
+    GetEnumPayload,  
+    Leq,
+    Dup,
     Add,
-    Not,
     Subtract,
+    Not,
     Multiply,
     Divide,
     Negate,
@@ -37,9 +41,12 @@ pub enum Opcode {
     Index,
     TypeOf,
     BuildEnum,
+    BuildVector,
+    NewInstance,
+    GetField,
+    SetField,
 }
 
-// And this is the struct we let rustc optimize.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EnumInstance {
     // A simple, small integer to identify which variant this is.
@@ -64,7 +71,7 @@ pub struct Function {
 pub enum Value {
     Null,
     Bool(bool),
-    Number(f64),
+    Float(f64),
     Object(usize),
 }
 
@@ -73,7 +80,7 @@ impl Value {
         match self {
             Self::Null => "<null>",
             Self::Bool(_) => "bool",
-            Self::Number(_) => "number",
+            Self::Float(_) => "f64",
             Self::Object(_) => "obj",
         }
     }

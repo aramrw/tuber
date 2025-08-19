@@ -1,5 +1,5 @@
 use miette::GraphicalTheme;
-use paxc::{CLI, Compiler, DebugLvl, heap::Heap, PaperParser, SOURCE_CONTEXT, SourceContext, VM, lex};
+use paxc::{CLI, Compiler, DebugLvl, heap::Heap, Parser, SOURCE_CONTEXT, SourceContext, VM, lex};
 use std::fs;
 
 fn main() -> miette::Result<()> {
@@ -41,7 +41,7 @@ fn main() -> miette::Result<()> {
         }
     }
 
-    let mut parser = PaperParser::new(&tokens);
+    let mut parser = Parser::new(&tokens);
     let program = parser.parse_program()?;
 
     let mut heap = Heap::default();

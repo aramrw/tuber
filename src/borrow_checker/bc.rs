@@ -1,6 +1,7 @@
+#![allow(warnings)]
 // in borrow_checker/bc.rs
 
-use rapidhash::fast::{RapidHashMap as HashMap, RapidHashSet as HashSet};
+use rapidhash::fast::RapidHashMap as HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnershipState {

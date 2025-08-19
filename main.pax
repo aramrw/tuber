@@ -1,0 +1,11 @@
+// main.pax
+
+enum color:
+   red,
+   white(string),
+
+fn main():
+   let chars = [color::white("#fff")];
+   log(chars);
+
+

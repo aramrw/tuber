@@ -1,9 +1,11 @@
-use crate::{bytecode, CLI};
+use std::sync::Arc;
+
 use crate::bytecode::{Chunk, Opcode, Value};
 use crate::heap::Heap;
+use crate::{CLI, PlRwLock, ast, bytecode};
 use crate::{DebugLvl, ast::*, heap};
 use miette::{Diagnostic, NamedSource, SourceSpan};
-use rapidhash::fast::{RapidHashMap as HashMap, RapidHashSet as HashSet};
+use rapidhash::fast::{HashMapExt, RapidHashMap as HashMap};
 use thiserror::Error;
 
 #[derive(Error, Debug, Diagnostic)]
@@ -20,7 +22,54 @@ pub enum CompilerError {
         span: SourceSpan,
     },
 
-    #[error("No `main` function found.")]
+    #[error("Ambiguous enum variant '{name}'.")]
+    #[diagnostic(help(
+        "The compiler found multiple enums with a variant named '{name}'. Qualify it with the enum name, e.g., 'MyEnum::{name}'."
+    ))]
+    AmbiguousEnumVariant {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Ambiguous variant")]
+        span: SourceSpan,
+    },
+
+    #[error("Unknown enum variant '{name}'.")]
+    #[diagnostic(help("No enum in scope has a variant named '{name}'."))]
+    UnknownEnumVariant {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Unknown variant")]
+        span: SourceSpan,
+    },
+
+    #[error("Cannot call empty function '{name}'")]
+    #[diagnostic(help(
+        "Empty functions can only be declared, add to it's body to be able to call it"
+    ))]
+    CallToEmptyFunction {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("'{name}' called here")]
+        span: SourceSpan,
+        #[label("'{name}' is declared here, but has no body")]
+        declaration_span: SourceSpan,
+    },
+
+    #[error("'{object_name}' has no field named '{field_name}'.")]
+    //#[diagnostic(help("Ensure you are using the correct field names defined in the object."))]
+    UnknownField {
+        object_name: String,
+        field_name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Unknown field '{field_name}'")]
+        span: SourceSpan,
+    },
+
+    #[error("No main function found")]
     #[diagnostic(help("Binaries must contain a `fn main()` to serve as the entry point"))]
     MainFunctionNotFound {
         #[source_code]
@@ -39,13 +88,25 @@ pub enum CompilerError {
         span: SourceSpan,
     },
 
+    #[error("Ambiguous construction for object '{object_name}'.")]
+    #[diagnostic(help(
+        "Objects with duplicate field types must be named for at least the ambiguous fields."
+    ))]
+    AmbiguousObjectConstruction {
+        object_name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Ambiguous arguments provided here")]
+        span: SourceSpan,
+    },
+
     #[error("Cannot assign to immutable variable '{name}'.")]
     #[diagnostic(help("Declare the variable with `let mut` to make it mutable."))]
     ImmutableVariable {
         name: String,
         #[source_code]
         src: NamedSource<String>,
-        #[label("Attempted to assign to an immutable variable here")]
+        #[label("Cannot assign to immutable variable '{name}'")]
         span: SourceSpan,
     },
 
@@ -89,11 +150,20 @@ pub enum CompilerError {
     },
 }
 
+#[derive(Debug, Clone)]
+pub struct ObjectDefinition {
+    pub name: String,
+    // We store fields as a Vec to preserve declaration order.
+    // The tuple is (field_name, type_name_as_string)
+    pub fields: Vec<(String, String)>,
+}
+
 /// Represents a variable in a local scope.
 #[derive(Clone, Debug)]
 pub struct Local {
     /// The name of the variable.
     name: String,
+    _type: Option<Type>,
     /// The scope depth at which the variable was declared.
     depth: Option<usize>,
     /// Is the variable mutable?
@@ -115,15 +185,17 @@ pub enum BuiltinFunction {
 }
 
 #[derive(Clone, Debug)]
-pub struct Global {
-    pub mutable: bool,
+pub enum Global {
+    Variable { mutable: bool },
+    // Store the span of the function declaration for rich error messages.
+    EmptyFunction { declaration_span: SourceSpan },
 }
 
 pub struct Compiler<'a> {
     pub chunk: Chunk,
     pub heap: &'a mut Heap,
     pub break_points: Vec<Vec<usize>>,
-    pub globals: HashMap<String, Global>,
+    pub globals: Arc<PlRwLock<HashMap<String, Global>>>,
     pub locals: Vec<Local>,
     pub scope_depth: usize,
     pub source: &'a str,
@@ -131,28 +203,109 @@ pub struct Compiler<'a> {
     pub last_span: SourceSpan,
     pub named_source: NamedSource<String>,
     pub builtins: HashMap<String, BuiltinFunction>,
+    pub object_definitions: HashMap<String, Arc<ObjectDefinition>>,
+    pub enum_definitions: HashMap<String, Arc<heap::EnumDefinition>>,
 }
 
 impl<'a> Compiler<'a> {
     pub fn new(source: &'a str, file_name: &'a str, heap: &'a mut Heap) -> Self {
         let mut builtins = HashMap::default();
         builtins.insert("log".to_string(), BuiltinFunction::Log);
-        builtins.insert("type_of".to_string(), BuiltinFunction::TypeOf);
+        builtins.insert("typeof".to_string(), BuiltinFunction::TypeOf);
 
         // e// println! ("Compiler::new called. Initializing builtins: {builtins:?}");
 
         Self {
             chunk: Chunk::new(),
             break_points: vec![],
-            globals: HashMap::default(),
+            globals: Arc::new(PlRwLock::new(HashMap::default())),
             heap,
             locals: Vec::new(),
             scope_depth: 0,
             source,
+            object_definitions: HashMap::default(),
             file_name,
             last_span: (0, 0).into(),
             named_source: NamedSource::new(file_name, source.to_string()),
             builtins,
+            enum_definitions: HashMap::default(),
+        }
+    }
+
+    fn resolve_expression_type(&self, expression: &Expression) -> Option<Type> {
+        match expression {
+            Expression::Identifier(id) => {
+                // Search locals from innermost to outermost scope.
+                if let Some(local) = self.locals.iter().rev().find(|l| l.name == id.name) {
+                    return local._type.clone();
+                }
+                // Future: check globals.
+                None
+            }
+            Expression::New(new_expr) => {
+                // The type of a `new` expression is the class name itself.
+                Some(Type::Identifier(new_expr.name.clone()))
+            }
+            Expression::Path(path_expr) => {
+                // The type of an enum path `Enum::Variant` is the `Enum`.
+                if self.enum_definitions.contains_key(&path_expr.base.name) {
+                    Some(Type::Identifier(path_expr.base.clone()))
+                } else {
+                    None
+                }
+            }
+            Expression::Vector(_) => {
+                // <--- ADD THIS MATCH ARM
+                Some(Type::Identifier(Identifier {
+                    name: "Vector".to_string(),
+                    // A proper implementation would track spans better.
+                    // For now, an empty span is okay for type resolution.
+                    span: (0, 0).into(),
+                }))
+            }
+            _ => None,
+        }
+    }
+
+    fn resolve_variant(
+        &self,
+        variant_name: &str,
+        span: SourceSpan,
+    ) -> miette::Result<(Arc<heap::EnumDefinition>, u8), CompilerError> {
+        let mut found_enums = Vec::new();
+        for enum_def in self.enum_definitions.values() {
+            if let Some(tag) = enum_def.variants.get(variant_name) {
+                found_enums.push((enum_def.clone(), *tag));
+            }
+        }
+
+        if found_enums.is_empty() {
+            Err(CompilerError::UnknownEnumVariant {
+                name: variant_name.to_string(),
+                span,
+                src: self.named_source.clone(),
+            })
+        } else if found_enums.len() > 1 {
+            Err(CompilerError::AmbiguousEnumVariant {
+                name: variant_name.to_string(),
+                span,
+                src: self.named_source.clone(),
+            })
+        } else {
+            Ok(found_enums.remove(0))
+        }
+    }
+
+    /// A simple helper to infer the type name of a literal expression.
+    /// This is a simplified form of type checking for constructor validation.
+    fn infer_expression_type(&self, expr: &Expression) -> Option<&'static str> {
+        match expr {
+            Expression::FloatLiteral(_) => Some("f64"),
+            Expression::StringLiteral(_) => Some("string"),
+            Expression::BoolLiteral(_) => Some("bool"),
+            // we can't know the type of variables or function calls at this stage,
+            // so we return none. a full type-checker would handle this.
+            _ => None,
         }
     }
 
@@ -167,7 +320,7 @@ impl<'a> Compiler<'a> {
         }
 
         // After compiling, perform a static check to ensure a 'main' function was declared.
-        if !self.globals.contains_key("main") {
+        if !self.globals.read().contains_key("main") {
             return Err(CompilerError::MainFunctionNotFound {
                 src: self.named_source.clone(),
                 span: self.last_span, // Point to roughly the end of the file.
@@ -211,6 +364,7 @@ impl<'a> Compiler<'a> {
         name: String,
         span: SourceSpan,
         mutable: bool,
+        _type: Option<Type>,
     ) -> miette::Result<(), CompilerError> {
         if let Some(local) =
             self.locals.iter().rev().find(|l| {
@@ -226,7 +380,8 @@ impl<'a> Compiler<'a> {
 
         self.locals.push(Local {
             name,
-            depth: Some(self.scope_depth), // Locals are initialized immediately
+            _type,                         // Use the new parameter here
+            depth: Some(self.scope_depth), // locals are initialized immediately
             mutable,
         });
         Ok(())
@@ -236,16 +391,33 @@ impl<'a> Compiler<'a> {
         &mut self,
         func: FunctionDeclarationStatement,
     ) -> miette::Result<(), CompilerError> {
+        let name = func.name.name.clone();
+
+        //  check if the function is empty and not 'main'.
+        if func.body.is_empty() && name != "main" {
+            // if so, register it as a declaration-only placeholder.
+            // we do not compile it, but the compiler is now aware of it.
+            self.globals.write().insert(
+                name,
+                Global::EmptyFunction {
+                    declaration_span: func.span,
+                },
+            );
+            return Ok(());
+        }
+
         // --- Stage 1: Register the function in the parent compiler's scope ---
         let name = func.name.name.clone();
-        if self.globals.contains_key(&name) {
+        if self.globals.read().contains_key(&name) {
             return Err(CompilerError::VariableAlreadyDeclared {
                 name: name,
                 span: func.name.span,
                 src: self.named_source.clone(),
             });
         }
-        self.globals.insert(name, Global { mutable: false });
+        self.globals
+            .write()
+            .insert(name, Global::Variable { mutable: false });
 
         // --- Stage 2: Create a dedicated compiler instance FOR THE FUNCTION BODY ---
         // This new compiler has its own local scope and bytecode chunk,
@@ -264,6 +436,8 @@ impl<'a> Compiler<'a> {
             last_span: func.span,
             named_source: self.named_source.clone(),
             builtins: self.builtins.clone(),
+            object_definitions: self.object_definitions.clone(),
+            enum_definitions: self.enum_definitions.clone(),
         };
 
         // --- Stage 3: Compile the function body using the new context ---
@@ -271,7 +445,13 @@ impl<'a> Compiler<'a> {
 
         // Add parameters as the first locals in the function's scope
         for p in &func.parameters {
-            func_compiler.add_local(p.name.clone(), p.span, false)?;
+            // Pass the parameter's type annotation as the fourth argument
+            func_compiler.add_local(
+                p.name.name.clone(),
+                p.span,
+                false,
+                Some(p.type_annotation.clone()),
+            )?;
         }
 
         // Compile the statements of the body
@@ -359,8 +539,18 @@ impl<'a> Compiler<'a> {
         }
 
         // If not found in locals, check globals.
-        if let Some(global) = self.globals.get(name) {
-            return Some((SymbolLocation::Global, global.mutable));
+        if let Some(global) = self.globals.read().get(name) {
+            match global {
+                Global::Variable { mutable } => {
+                    return Some((SymbolLocation::Global, *mutable));
+                }
+                // An empty function is a valid symbol, but it's not a variable.
+                // For the purposes of assignment checks, we treat it as immutable.
+                // The function call logic will handle the specific error.
+                Global::EmptyFunction { .. } => {
+                    return Some((SymbolLocation::Global, false));
+                }
+            }
         }
 
         None
@@ -388,27 +578,136 @@ impl<'a> Compiler<'a> {
                 }
                 self.end_scope(span);
             }
+            Statement::Impl(impl_stmt) => {
+                // <--- ADD THIS ENTIRE MATCH ARM
+                let type_name = impl_stmt.name.name;
+                for mut method in impl_stmt.methods {
+                    // Mangle the name: `len` becomes `Vector::len`
+                    let mangled_name = format!("{}::{}", type_name, method.name.name);
+                    method.name.name = mangled_name;
+
+                    // Now compile it like a regular function statement
+                    self.compile_function_statement(method)?;
+                }
+            }
+            Statement::EnumDeclaration(decl) => self.compile_enum_declaration(decl)?,
+            Statement::Match(match_stmt) => self.compile_match_statement(match_stmt)?,
             Statement::Let(ls) => {
-                if self.scope_depth > 0 {
-                    self.add_local(ls.name.name.clone(), ls.name.span, ls.mutable)?;
-                } else if !self.globals.contains_key(&ls.name.name) {
-                    // It immediately updates its own state
-                    self.globals.insert(
-                        ls.name.name.clone(),
-                        Global {
-                            mutable: ls.mutable,
-                        },
-                    );
+                // 1. Determine the variable's type.
+                let type_info = if let Some(type_ann) = ls.type_annotation {
+                    // Priority 1: Use the explicit type annotation if it exists.
+                    Some(type_ann)
                 } else {
-                    return Err(CompilerError::VariableAlreadyDeclared {
+                    // Priority 2: Infer the type from the value being assigned.
+                    self.resolve_expression_type(&ls.value)
+                };
+
+                // 2. Compile the expression to place its value on the stack.
+                self.compile_expression(ls.value)?;
+
+                // 3. Add the variable to the current scope's metadata, including its type.
+                if self.scope_depth > 0 {
+                    // First check for redeclaration in the same scope.
+                    if self.locals.iter().rev().any(|l| {
+                        l.depth.is_some()
+                            && l.depth.unwrap() == self.scope_depth
+                            && l.name == ls.name.name
+                    }) {
+                        return Err(CompilerError::VariableAlreadyDeclared {
+                            name: ls.name.name,
+                            span: ls.name.span,
+                            src: self.named_source.clone(),
+                        });
+                    }
+                    // Add the new local with its type information.
+                    self.locals.push(Local {
                         name: ls.name.name.clone(),
-                        span: ls.name.span,
+                        _type: type_info,
+                        depth: Some(self.scope_depth),
+                        mutable: ls.mutable,
+                    });
+                } else {
+                    // Global variable logic remains the same, but you could add type info here too.
+                    if !self.globals.read().contains_key(&ls.name.name) {
+                        self.globals.write().insert(
+                            ls.name.name.clone(),
+                            Global::Variable {
+                                mutable: ls.mutable,
+                            },
+                        );
+                    } else {
+                        return Err(CompilerError::VariableAlreadyDeclared {
+                            name: ls.name.name,
+                            span: ls.name.span,
+                            src: self.named_source.clone(),
+                        });
+                    }
+                }
+
+                // 4. For globals, emit the instruction to define it. (This is a no-op for locals).
+                self.define_variable(&ls.name, ls.mutable);
+            }
+            Statement::ObjectDeclaration(decl) => {
+                // --- NEW LOGIC: Store the object's structure ---
+                let mut fields = Vec::with_capacity(decl.fields.len());
+                for field in decl.fields {
+                    // We assume type is an Identifier for now, which is correct for your AST
+                    let Type::Identifier(type_ident) = field.type_annotation;
+                    fields.push((field.name.name, type_ident.name));
+                }
+                let definition = ObjectDefinition {
+                    name: decl.name.name.clone(),
+                    fields,
+                };
+                self.object_definitions
+                    .insert(decl.name.name.clone(), Arc::new(definition));
+                // --- END NEW LOGIC ---
+
+                // Register the class name in the compiler's static globals map.
+                // This is crucial for the compiler to find the class during static analysis.
+                if self.globals.read().contains_key(&decl.name.name) {
+                    return Err(CompilerError::VariableAlreadyDeclared {
+                        name: decl.name.name.clone(),
+                        span: decl.name.span,
                         src: self.named_source.clone(),
                     });
                 }
+                self.globals.write().insert(
+                    decl.name.name.clone(),
+                    // classes are immutable
+                    Global::Variable { mutable: false },
+                );
 
-                self.compile_expression(ls.value)?;
-                self.define_variable(&ls.name, ls.mutable);
+                // 1. Create a runtime representation of the class.
+                let class_obj = heap::Object::Class(heap::ObjectClass {
+                    name: decl.name.name.clone(),
+                });
+                // 2. Add it to the heap and get its index.
+                let obj_idx = self.heap.add_object(class_obj);
+                // 3. Add that index to the constant pool.
+                let const_idx = self.chunk.add_constant(Value::Object(obj_idx));
+                // 4. Emit code to load the constant...
+                self.emit_constant(const_idx, decl.span);
+                // 5. ...and define it as a global variable.
+                self.define_variable(&decl.name, false);
+            }
+            Statement::MemberAssignment(assign) => {
+                // 1. Compile the object whose field is being set.
+                self.compile_expression(*assign.object)?;
+                // 2. Compile the value to be assigned.
+                self.compile_expression(assign.value)?;
+
+                // 3. Add the field name as a string constant.
+                let field_name_obj = heap::Object::String(assign.member.name);
+                let field_name_idx = self.heap.add_object(field_name_obj);
+                let const_idx = self.chunk.add_constant(Value::Object(field_name_idx));
+
+                // 4. Emit the SetField opcode.
+                self.chunk.write_byte(Opcode::SetField as u8, assign.span);
+                self.chunk.write_byte(const_idx as u8, assign.span);
+
+                // 5. Assignment is a statement, so pop the result.
+                self.chunk.write_byte(Opcode::Pop as u8, assign.span);
             }
             // call the fn from "./statements/assignment.rs";
             Statement::Assignment(assign) => self.assignment_statement(assign)?,
@@ -546,6 +845,134 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    fn compile_enum_declaration(
+        &mut self,
+        decl: EnumDeclarationStatement,
+    ) -> miette::Result<(), CompilerError> {
+        let mut variants = HashMap::with_capacity(decl.variants.len());
+        for (i, variant) in decl.variants.iter().enumerate() {
+            // --- FIX: Clone the name to give ownership to the HashMap ---
+            variants.insert(variant.name.name.clone(), i as u8);
+        }
+
+        let definition = heap::EnumDefinition {
+            name: decl.name.name.clone(),
+            variants,
+        };
+        self.enum_definitions
+            .insert(decl.name.name.clone(), Arc::new(definition.clone()));
+
+        let enum_def_obj = heap::Object::EnumDef(definition);
+        let obj_idx = self.heap.add_object(enum_def_obj);
+        let const_idx = self.chunk.add_constant(Value::Object(obj_idx));
+        self.emit_constant(const_idx, decl.span);
+        self.define_variable(&decl.name, false);
+        Ok(())
+    }
+
+    fn compile_match_statement(
+        &mut self,
+        stmt: MatchStatement,
+    ) -> miette::Result<(), CompilerError> {
+        self.compile_expression(stmt.expression)?;
+        let mut end_jumps = vec![];
+
+        // --- START: MODIFICATION ---
+        // Keep track of whether we've seen a wildcard to handle non-exhaustive matches.
+        let mut has_wildcard = false;
+        // --- END: MODIFICATION ---
+
+        for arm in stmt.arms {
+            match arm.pattern.kind {
+                MatchPatternKind::Variant {
+                    ref enum_name,
+                    ref variant_name,
+                    ref binding,
+                } => {
+                    let (_enum_def, expected_tag) = if let Some(en) = enum_name {
+                        let definition = self.enum_definitions.get(&en.name).ok_or_else(|| {
+                            CompilerError::UndefinedVariable {
+                                name: en.name.clone(),
+                                span: en.span,
+                                src: self.named_source.clone(),
+                            }
+                        })?;
+                        let tag = definition.variants.get(&variant_name.name).ok_or_else(|| {
+                            CompilerError::UnknownEnumVariant {
+                                name: variant_name.name.clone(),
+                                span: variant_name.span,
+                                src: self.named_source.clone(),
+                            }
+                        })?;
+                        (definition.clone(), *tag)
+                    } else {
+                        self.resolve_variant(&variant_name.name, variant_name.span)?
+                    };
+
+                    // This logic remains the same
+                    self.chunk.write_byte(Opcode::Dup as u8, arm.pattern.span);
+                    self.chunk
+                        .write_byte(Opcode::GetEnumTag as u8, arm.pattern.span);
+                    let tag_idx = self.chunk.add_constant(Value::Float(expected_tag as f64));
+                    self.emit_constant(tag_idx, arm.pattern.span);
+                    self.chunk.write_byte(Opcode::Equal as u8, arm.pattern.span);
+
+                    let jump_if_not_match = self.emit_jump(Opcode::JumpIfFalse, arm.pattern.span);
+                    self.chunk.write_byte(Opcode::Pop as u8, arm.pattern.span);
+
+                    self.begin_scope();
+                    if let Some(bind) = binding {
+                        self.chunk
+                            .write_byte(Opcode::GetEnumPayload as u8, bind.span);
+                        self.add_local(bind.name.clone(), bind.span, false, None)?;
+                    } else {
+                        self.chunk.write_byte(Opcode::Pop as u8, arm.pattern.span);
+                    }
+
+                    for statement in arm.body {
+                        self.compile_statement(statement)?;
+                    }
+                    self.end_scope(arm.span);
+                    end_jumps.push(self.emit_jump(Opcode::Jump, arm.span));
+                    self.patch_jump(jump_if_not_match);
+                    // We pop here because if the tag didn't match, the duplicated value
+                    // is still on the stack.
+                    self.chunk.write_byte(Opcode::Pop as u8, arm.pattern.span);
+                }
+                MatchPatternKind::Wildcard => {
+                    // --- START: NEW WILDCARD LOGIC ---
+                    has_wildcard = true;
+
+                    // The wildcard matches anything, so we just pop the value
+                    // being matched and execute the body.
+                    self.chunk.write_byte(Opcode::Pop as u8, arm.span);
+
+                    self.begin_scope();
+                    for statement in arm.body {
+                        self.compile_statement(statement)?;
+                    }
+                    self.end_scope(arm.span);
+                    // A wildcard arm doesn't need to jump to the end because it's always last.
+                    // But if we add error checking for it not being last, we'd add a jump here.
+                    // --- END: NEW WILDCARD LOGIC ---
+                }
+            }
+        }
+
+        // --- START: MODIFICATION ---
+        // If no wildcard was found, the match might not be exhaustive.
+        // Pop the original value off the stack if no arms were matched.
+        if !has_wildcard {
+            self.chunk.write_byte(Opcode::Pop as u8, stmt.span);
+        }
+        // --- END: MODIFICATION ---
+
+        for jump in end_jumps {
+            self.patch_jump(jump);
+        }
+        Ok(())
+    }
+
     fn define_variable(&mut self, name: &Identifier, _mutable: bool) {
         if self.scope_depth > 0 {
             return;
@@ -622,6 +1049,159 @@ impl<'a> Compiler<'a> {
                 // Finally, emit the opcode to perform the lookup
                 self.chunk.write_byte(Opcode::Index as u8, index_expr.span);
             }
+            Expression::EnumShorthand(variant_ident) => {
+                let (_enum_def, tag) =
+                    self.resolve_variant(&variant_ident.name, variant_ident.span)?;
+
+                let null_idx = self.chunk.add_constant(Value::Null);
+                self.emit_constant(null_idx, variant_ident.span);
+                self.chunk
+                    .write_byte(Opcode::BuildEnum as u8, variant_ident.span);
+                self.chunk.write_byte(tag, variant_ident.span);
+            }
+            Expression::New(new_expr) => {
+                // --- Step 1: Find the object's definition ---
+                let definition = self
+                    .object_definitions
+                    .get(&new_expr.name.name)
+                    .ok_or_else(|| CompilerError::UndefinedVariable {
+                        name: new_expr.name.name.clone(),
+                        span: new_expr.name.span,
+                        src: self.named_source.clone(),
+                    })?
+                    .clone();
+
+                // --- Step 2: Perform Ambiguity Checks (on positional args) ---
+                let mut field_type_counts: HashMap<String, usize> = HashMap::default();
+                for (_, type_name) in &definition.fields {
+                    *field_type_counts.entry(type_name.clone()).or_insert(0) += 1;
+                }
+                let ambiguous_types: std::collections::HashSet<String> = field_type_counts
+                    .into_iter()
+                    .filter(|(_, count)| *count > 1)
+                    .map(|(name, _)| name)
+                    .collect();
+
+                if !ambiguous_types.is_empty() {
+                    for arg in &new_expr.arguments {
+                        if let ast::ObjectInitializer::Positional(value_expr) = arg {
+                            if let Some(inferred_type) = self.infer_expression_type(value_expr) {
+                                if ambiguous_types.contains(inferred_type) {
+                                    return Err(CompilerError::AmbiguousObjectConstruction {
+                                        object_name: definition.name.clone(),
+                                        span: value_expr.span(),
+                                        src: self.named_source.clone(),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // --- Step 3: Generate Bytecode for Instance Creation ---
+                let (location, _) = self.resolve_symbol(&new_expr.name.name).unwrap();
+                self.emit_get_op_for_location(location, &new_expr.name.name, new_expr.name.span);
+                self.chunk
+                    .write_byte(Opcode::NewInstance as u8, new_expr.span);
+
+                // --- Step 4: Validate and Compile Initializers in a SINGLE LOOP ---
+                let valid_field_names: std::collections::HashSet<&str> = definition
+                    .fields
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect();
+
+                for (i, arg) in new_expr.arguments.into_iter().enumerate() {
+                    let (field_name, value) = match arg {
+                        ast::ObjectInitializer::Positional(val) => {
+                            // Infer field name by position. This is safe because we know the
+                            // number of arguments matches the number of fields if only positional are used.
+                            // A more robust compiler would check argument count here.
+                            (definition.fields[i].0.clone(), val)
+                        }
+                        ast::ObjectInitializer::Named { name, value } => {
+                            // VALIDATE the field name right here.
+                            if !valid_field_names.contains(name.name.as_str()) {
+                                return Err(CompilerError::UnknownField {
+                                    object_name: definition.name.clone(),
+                                    field_name: name.name.clone(),
+                                    span: name.span, // Point directly at the incorrect field name
+                                    src: self.named_source.clone(),
+                                });
+                            }
+                            (name.name, value)
+                        }
+                    };
+
+                    // COMPILE the value expression for this field.
+                    self.compile_expression(value)?;
+
+                    // GENERATE the SetField opcode for this field.
+                    let field_name_obj = heap::Object::String(field_name);
+                    let field_name_idx = self.heap.add_object(field_name_obj);
+                    let const_idx = self.chunk.add_constant(Value::Object(field_name_idx));
+
+                    self.chunk.write_byte(Opcode::SetField as u8, new_expr.span);
+                    self.chunk.write_byte(const_idx as u8, new_expr.span);
+                }
+            }
+
+            Expression::MemberAccess(ma) => {
+                // 1. Compile the object expression (e.g., `p`).
+                self.compile_expression(*ma.object)?;
+                // 2. Add the member name as a string constant.
+                let member_name_obj = heap::Object::String(ma.member.name);
+                let member_idx = self.heap.add_object(member_name_obj);
+                let const_idx = self.chunk.add_constant(Value::Object(member_idx));
+
+                // 3. Emit GetField opcode...
+                self.chunk.write_byte(Opcode::GetField as u8, ma.span);
+
+                // --- THE CORRECT FIX ---
+                // ...followed immediately by its operand (the constant index).
+                // This replaces the entire `emit_byte_or_u16_opcode` block.
+                self.chunk.write_byte(const_idx as u8, ma.span);
+            }
+            Expression::Vector(a) => {
+                let num_elements = a.elements.len();
+                let span = a.span;
+
+                for element in a.elements {
+                    self.compile_expression(element)?;
+                }
+
+                self.emit_byte_or_u16_opcode(
+                    Opcode::BuildVector,
+                    Opcode::BuildVector,
+                    num_elements,
+                    span,
+                );
+            }
+            Expression::Path(path_expr) => {
+                // 1. Check if the base of the path (e.g., `icecream`) is a known enum definition.
+                if let Some(enum_def) = self.enum_definitions.get(&path_expr.base.name).cloned() {
+                    // 2. If it is, find the specific variant's tag (e.g., `vanilla` -> `0`).
+                    if let Some(tag) = enum_def.variants.get(&path_expr.member.name) {
+                        // 3. Variants without payloads use `null` as their payload.
+                        // We push this value onto the stack first.
+                        let null_idx = self.chunk.add_constant(Value::Null);
+                        self.emit_constant(null_idx, path_expr.span);
+
+                        // 4. Emit the opcode to build the enum instance.
+                        self.chunk
+                            .write_byte(Opcode::BuildEnum as u8, path_expr.span);
+                        // 5. Write the tag as the operand for the opcode.
+                        self.chunk.write_byte(*tag, path_expr.span);
+
+                        // We're done compiling this expression.
+                        return Ok(());
+                    }
+                }
+
+                // If the path was not a valid enum variant, it might be a first-class function
+                // or another feature in the future. For now, we'll keep a more specific panic.
+                todo!("Path expressions for non-enum types are not yet implemented");
+            }
             Expression::Identifier(id) => {
                 let (location, _) = self.resolve_symbol(&id.name).ok_or_else(|| {
                     CompilerError::UndefinedVariable {
@@ -682,17 +1262,75 @@ impl<'a> Compiler<'a> {
                     BinaryOperator::BangEq => {
                         self.chunk.write_byte(Opcode::NotEqual as u8, op_span)
                     }
+                    BinaryOperator::Subtract => {
+                        self.chunk.write_byte(Opcode::Subtract as u8, op_span)
+                    }
                     BinaryOperator::Lt => self.chunk.write_byte(Opcode::Less as u8, op_span),
                     BinaryOperator::Gt => self.chunk.write_byte(Opcode::Greater as u8, op_span),
                     BinaryOperator::Geq => self.chunk.write_byte(Opcode::Geq as u8, op_span),
+                    BinaryOperator::Leq => self.chunk.write_byte(Opcode::Leq as u8, op_span),
                 }
             }
-            Expression::NumberLiteral(n) => {
-                let idx = self.chunk.add_constant(Value::Number(n.value));
+            Expression::FloatLiteral(n) => {
+                let idx = self.chunk.add_constant(Value::Float(n.value));
                 self.emit_constant(idx, n.span);
             }
-            Expression::FunctionCall(function_call_expression) => {
-                self.function_call_expression_branch(function_call_expression)?;
+            Expression::FunctionCall(fce) => {
+                // Check if this is a method call, e.g., `my_obj.my_method()`
+                if let Expression::MemberAccess(ma) = *fce.callee {
+                    // This is a method call.
+
+                    // 2. Resolve the object's type to find the mangled method name.
+                    //    We need to enhance our type resolution for this.
+                    //    I had to put this before `compile_expression`
+                    //    becuase it got paritally moved by the derefence of the box
+                    let object_type = self.resolve_expression_type(&ma.object);
+
+                    // 1. Compile the object (`my_obj`). Its value will be `self`.
+                    self.compile_expression(*ma.object)?;
+
+                    if let Some(Type::Identifier(type_ident)) = object_type {
+                        let type_name = type_ident.name;
+                        let method_name = ma.member.name;
+                        let mangled_name = format!("{}::{}", type_name, method_name);
+
+                        let fce_arguments_len = fce.arguments.len();
+                        // 3. Compile the arguments.
+                        for arg in fce.arguments {
+                            self.compile_expression(arg)?;
+                        }
+
+                        // 4. Find the compiled function in the globals.
+                        let (location, _) =
+                            self.resolve_symbol(&mangled_name).ok_or_else(|| {
+                                // A better error could be "method not found"
+                                CompilerError::UndefinedVariable {
+                                    name: mangled_name.clone(),
+                                    span: ma.span,
+                                    src: self.named_source.clone(),
+                                }
+                            })?;
+                        self.emit_get_op_for_location(location, &mangled_name, ma.span);
+
+                        // 5. Emit the call instruction. Arg count includes `self`.
+                        self.chunk.write_byte(Opcode::Call as u8, fce.span);
+                        self.chunk
+                            .write_byte((fce_arguments_len + 1) as u8, fce.span);
+                    } else {
+                        // We couldn't figure out the type of the object.
+                        // This is where a full type system becomes critical.
+                        // For now, let's error out.
+                        return Err(CompilerError::UndefinedVariable {
+                            name: "Could not resolve type for method call".to_string(),
+                            span: ma.span,
+                            src: self.named_source.clone(),
+                        });
+                    }
+                } else {
+                    // This is a regular function call, e.g., `log()`.
+                    // We delegate to the existing logic.
+                    self.function_call_expression_branch(fce)?;
+                }
             }
         }
         Ok(())

@@ -1,4 +1,4 @@
-use clap::{Parser, ValueEnum};
+use clap::{Parser as ClapParser, ValueEnum};
 use logos::{Logos, SpannedIter};
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use parking_lot::RwLock;
@@ -8,13 +8,13 @@ use std::sync::LazyLock;
 use thiserror::Error;
 
 mod ast;
+mod borrow_checker;
 mod bytecode;
 mod compiler;
 pub mod heap;
 mod parser;
+//mod ptr;
 mod vm;
-mod borrow_checker;
-mod ptr;
 
 pub use crate::bytecode::{Chunk, Opcode, Value};
 pub use crate::compiler::compile::Compiler;
@@ -22,13 +22,14 @@ use crate::parser::LanguageToken;
 pub use crate::vm::VM;
 
 pub use crate::ast::Program;
-pub use crate::parser::{PaperParser, ParserError};
+pub use crate::parser::{Parser, ParserError};
 
-#[derive(Parser, Debug)]
+pub type PlRwLock<T> = parking_lot::RwLock<T>;
+
+#[derive(ClapParser, Debug)]
 #[command(author, version, about, long_about = None)]
 pub struct PaperCompilerArgs {
-    /// Path to the .ppr file to lex
-    #[arg(short, long, default_value = "main.p")]
+    #[arg(short, long, default_value = "main.pax")]
     pub file: PathBuf,
     #[arg(value_enum)]
     pub debug_lvl: Option<DebugLvl>,
@@ -81,7 +82,7 @@ pub enum IndentationError {
     },
 }
 
-/// Processes the raw token stream to handle newlines and indentation.
+/// processes raw token stream to handle newlines and indentation.
 /// This function is responsible for inserting `Indent` and `Dedent` tokens.
 fn process_indentation(
     mut lexer: Peekable<SpannedIter<LanguageToken>>,
@@ -91,59 +92,68 @@ fn process_indentation(
     let mut processed_tokens = Vec::new();
     let mut indent_stack: Vec<usize> = vec![0];
     let mut line_has_tokens = false;
-    const TAB_WIDTH: usize = 4; // Define a standard width for tabs
+    const TAB_WIDTH: usize = 4;
 
     while let Some((token_result, span)) = lexer.next() {
         let token = match token_result {
             Ok(t) => t,
             Err(_) => {
                 let src = NamedSource::new(file_name, source.to_string());
-                // Using InconsistentIndentation as a generic error for simplicity.
-                // You might want a more specific error for invalid tokens from Logos.
                 return Err(IndentationError::InconsistentIndentation {
-                    src: src,
+                    src,
                     span: span.into(),
                 });
             }
         };
 
         if token == LanguageToken::Newline {
+            // we only process indentation at the end of a line that contained actual tokens.
             if line_has_tokens {
+                // peek ahead to find the start of the next non-empty line.
                 let mut next_indent = 0;
-                if let Some((_, next_span)) = lexer.peek() {
-                    let offset = next_span.start;
-                    let line_start_offset = source[..offset].rfind('\n').map_or(0, |i| i + 1);
+                let mut next_span = span; // Default to current span
 
-                    // --- START: MODIFIED INDENTATION LOGIC ---
+                // skip any number of blank lines
+                while let Some((Ok(LanguageToken::Newline), _)) = lexer.peek() {
+                    lexer.next();
+                }
+
+                // now, peek at the first token of the next meaningful line.
+                if let Some((_, span_after_newlines)) = lexer.peek() {
+                    let offset = span_after_newlines.start;
+                    let line_start_offset = source[..offset].rfind('\n').map_or(0, |i| i + 1);
+                    next_span = span_after_newlines.clone();
+
                     let indent_str = &source[line_start_offset..offset];
                     let mut visual_indent = 0;
                     for ch in indent_str.chars() {
                         match ch {
                             ' ' => visual_indent += 1,
                             '\t' => visual_indent += TAB_WIDTH,
-                            _ => {} // Should not happen if lexer skips non-whitespace
+                            _ => {}
                         }
                     }
                     next_indent = visual_indent;
-                    // --- END: MODIFIED INDENTATION LOGIC ---
                 }
 
                 let last_indent = *indent_stack.last().unwrap();
-                let new_span = (span.start, 1).into();
+                let new_span = (next_span.start, 0).into();
 
                 if next_indent > last_indent {
+                    // --- INDENT ---
                     indent_stack.push(next_indent);
                     processed_tokens.push((LanguageToken::Indent, new_span));
                 } else {
+                    // --- DEDENT or SAMEDENT ---
                     while next_indent < *indent_stack.last().unwrap() {
                         indent_stack.pop();
                         processed_tokens.push((LanguageToken::Dedent, new_span));
                     }
+                    // After dedenting, check if the final level is valid.
                     if next_indent != *indent_stack.last().unwrap() {
-                        let error_span = (span.start, next_indent).into();
                         return Err(IndentationError::InconsistentIndentation {
                             src: NamedSource::new(file_name, source.to_string()),
-                            span: error_span,
+                            span: new_span,
                         });
                     }
                 }
@@ -155,8 +165,9 @@ fn process_indentation(
         }
     }
 
+    // --- Final Dedents at End of File ---
     let final_span = if let Some((_, s)) = processed_tokens.last() {
-        *s
+        (s.offset() + s.len(), 0).into()
     } else {
         (0, 0).into()
     };
@@ -167,92 +178,6 @@ fn process_indentation(
 
     Ok(processed_tokens)
 }
-
-// /// Processes the raw token stream to handle newlines and indentation.
-// /// This function is responsible for inserting `Indent` and `Dedent` tokens.
-// fn process_indentation(
-//     lexer: Peekable<SpannedIter<PaperToken>>,
-//     source: &str,
-//     file_name: &str,
-// ) -> miette::Result<Vec<(PaperToken, SourceSpan)>, IndentationError> {
-//     let mut processed_tokens = Vec::new();
-//     let mut indent_stack: Vec<usize> = vec![0]; // Stack to keep track of indent levels
-//     let mut tokens = lexer.peekable();
-//
-//     while let Some((token_result, span)) = tokens.next() {
-//         if let Ok(PaperToken::Newline) = token_result {
-//             // Consume all consecutive newlines to handle blank lines.
-//             // The original `span` is kept to mark the position where indentation is decided.
-//             while let Some((Ok(PaperToken::Newline), _)) = tokens.peek() {
-//                 tokens.next();
-//             }
-//
-//             // If we've reached the end of the file, we're done with this loop iteration.
-//             if tokens.peek().is_none() {
-//                 break;
-//             }
-//
-//             // --- THE ROBUST FIX ---
-//             // We get the character offset of the *next* token to appear in the stream.
-//             let next_token_span = &tokens.peek().unwrap().1;
-//             let offset = next_token_span.start;
-//
-//             // Using the source string and the token's offset, we find the beginning of its line.
-//             // This is foolproof and does not rely on a separate, out-of-sync line counter.
-//             let line_start_offset = source[..offset].rfind('\n').map_or(0, |i| i + 1);
-//
-//             // The indentation is the number of whitespace characters from the line start
-//             // to the beginning of the next token.
-//             let current_indent = source[line_start_offset..offset]
-//                 .chars()
-//                 .take_while(|&c| c.is_whitespace())
-//                 .count();
-//
-//             let last_indent = *indent_stack.last().unwrap();
-//
-//             // We use the original newline's span for any new Indent/Dedent token,
-//             // as this is the logical point where the block structure changes.
-//             let new_span = (span.start, 1).into();
-//
-//             if current_indent > last_indent {
-//                 indent_stack.push(current_indent);
-//                 processed_tokens.push((PaperToken::Indent, new_span));
-//             } else if current_indent < last_indent {
-//                 while current_indent < *indent_stack.last().unwrap() {
-//                     indent_stack.pop();
-//                     processed_tokens.push((PaperToken::Dedent, new_span));
-//                 }
-//                 if current_indent != *indent_stack.last().unwrap() {
-//                     // This error now points precisely to the mis-indented whitespace
-//                     let error_span = (line_start_offset, current_indent).into();
-//                     return Err(IndentationError::InconsistentIndentation {
-//                         src: NamedSource::new(file_name, source.to_string()),
-//                         span: error_span,
-//                     });
-//                 }
-//             }
-//             // If indent is the same, do nothing.
-//         } else if let Ok(token) = token_result {
-//             processed_tokens.push((token.clone(), span.into()));
-//         } else {
-//             // Handle lexer errors (e.g., invalid tokens)
-//             // You can propagate the original LexerError here if needed
-//         }
-//     }
-//
-//     // At the end of the file, dedent all remaining blocks
-//     let final_span = if let Some((_, s)) = processed_tokens.last() {
-//         *s
-//     } else {
-//         (0, 0).into()
-//     };
-//     while indent_stack.len() > 1 {
-//         indent_stack.pop();
-//         processed_tokens.push((PaperToken::Dedent, final_span));
-//     }
-//
-//     Ok(processed_tokens)
-// }
 
 pub fn lex(input: &str, file_name: &str) -> miette::Result<Vec<(LanguageToken, SourceSpan)>> {
     let lexer = LanguageToken::lexer(input).spanned().peekable();
@@ -267,10 +192,4 @@ pub fn lex(input: &str, file_name: &str) -> miette::Result<Vec<(LanguageToken, S
         .collect();
 
     Ok(final_tokens)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
 }
