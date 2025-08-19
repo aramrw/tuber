@@ -71,7 +71,7 @@ pub struct Function {
 pub enum Value {
     Null,
     Bool(bool),
-    Num(f64),
+    Float(f64),
     Object(usize),
 }
 
@@ -80,7 +80,7 @@ impl Value {
         match self {
             Self::Null => "<null>",
             Self::Bool(_) => "bool",
-            Self::Num(_) => "num",
+            Self::Float(_) => "f64",
             Self::Object(_) => "obj",
         }
     }

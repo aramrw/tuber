@@ -14,7 +14,7 @@ pub struct Program {
 pub enum Expression {
     Binary(BinaryExpression),
     Identifier(Identifier),
-    NumLiteral(NumLiteral),
+    FloatLiteral(FloatLiteral),
     StringLiteral(StringLiteral),
     FunctionCall(FunctionCallExpression),
     Grouped(GroupedExpression),
@@ -33,7 +33,7 @@ impl Expression {
         match self {
             Expression::Binary(b) => b.span,
             Expression::Identifier(id) => id.span,
-            Expression::NumLiteral(n) => n.span,
+            Expression::FloatLiteral(n) => n.span,
             Expression::StringLiteral(s) => s.span,
             Expression::FunctionCall(fc) => fc.span,
             Expression::Grouped(g) => g.span,
@@ -281,7 +281,7 @@ impl Statement {
 }
 
 #[derive(Debug, PartialEq, Clone)]
-pub struct NumLiteral {
+pub struct FloatLiteral {
     pub value: f64,
     pub span: SourceSpan,
 }

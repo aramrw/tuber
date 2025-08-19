@@ -1,17 +1,5 @@
 // main.pax
 
-enum food:
-	apple,
-	seeds(num),
-
 fn main():
-	let item = ::apple;	
-	let maybe = true;
-
-	match item ?
-		apple:
-			log("hello");
-		seeds(len):
-			log("{len}");
-		_:  // <-- Correctly indented
-			log("nothing found");
+	let chars = ["test"];
+	log(chars);

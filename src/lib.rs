@@ -92,69 +92,68 @@ fn process_indentation(
     let mut processed_tokens = Vec::new();
     let mut indent_stack: Vec<usize> = vec![0];
     let mut line_has_tokens = false;
-    const TAB_WIDTH: usize = 4; 
+    const TAB_WIDTH: usize = 4;
 
     while let Some((token_result, span)) = lexer.next() {
         let token = match token_result {
             Ok(t) => t,
             Err(_) => {
                 let src = NamedSource::new(file_name, source.to_string());
-                // Using InconsistentIndentation as a generic error for simplicity.
-                // want a more specific error for invalid tokens from Logos.
                 return Err(IndentationError::InconsistentIndentation {
-                    src: src,
+                    src,
                     span: span.into(),
                 });
             }
         };
 
         if token == LanguageToken::Newline {
+            // we only process indentation at the end of a line that contained actual tokens.
             if line_has_tokens {
-                // before calculating the next indentation level, skip any
-                // subsequent blank lines. this prevents whitespace-only lines
-                // from generating spurious indent/dedent tokens.
+                // peek ahead to find the start of the next non-empty line.
+                let mut next_indent = 0;
+                let mut next_span = span; // Default to current span
+
+                // skip any number of blank lines
                 while let Some((Ok(LanguageToken::Newline), _)) = lexer.peek() {
-                    // consume the blank line's newline token
                     lexer.next();
                 }
 
-                let mut next_indent = 0;
-                // now, `lexer.peek()` will see the first token of the next *non-empty*
-                // line, or none if we're at the end of the file.
-                if let Some((_, next_span)) = lexer.peek() {
-                    let offset = next_span.start;
+                // now, peek at the first token of the next meaningful line.
+                if let Some((_, span_after_newlines)) = lexer.peek() {
+                    let offset = span_after_newlines.start;
                     let line_start_offset = source[..offset].rfind('\n').map_or(0, |i| i + 1);
+                    next_span = span_after_newlines.clone();
 
-                    // --- START: MODIFIED INDENTATION LOGIC ---
                     let indent_str = &source[line_start_offset..offset];
                     let mut visual_indent = 0;
                     for ch in indent_str.chars() {
                         match ch {
                             ' ' => visual_indent += 1,
                             '\t' => visual_indent += TAB_WIDTH,
-                            _ => {} // Should not happen if lexer skips non-whitespace
+                            _ => {}
                         }
                     }
                     next_indent = visual_indent;
-                    // --- END: MODIFIED INDENTATION LOGIC ---
                 }
 
                 let last_indent = *indent_stack.last().unwrap();
-                let new_span = (span.start, 1).into();
+                let new_span = (next_span.start, 0).into();
 
                 if next_indent > last_indent {
+                    // --- INDENT ---
                     indent_stack.push(next_indent);
                     processed_tokens.push((LanguageToken::Indent, new_span));
                 } else {
+                    // --- DEDENT or SAMEDENT ---
                     while next_indent < *indent_stack.last().unwrap() {
                         indent_stack.pop();
                         processed_tokens.push((LanguageToken::Dedent, new_span));
                     }
+                    // After dedenting, check if the final level is valid.
                     if next_indent != *indent_stack.last().unwrap() {
-                        let error_span = (span.start, next_indent).into();
                         return Err(IndentationError::InconsistentIndentation {
                             src: NamedSource::new(file_name, source.to_string()),
-                            span: error_span,
+                            span: new_span,
                         });
                     }
                 }
@@ -166,8 +165,9 @@ fn process_indentation(
         }
     }
 
+    // --- Final Dedents at End of File ---
     let final_span = if let Some((_, s)) = processed_tokens.last() {
-        *s
+        (s.offset() + s.len(), 0).into()
     } else {
         (0, 0).into()
     };

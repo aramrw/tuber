@@ -91,7 +91,7 @@ impl<'a> VM<'a> {
         match value {
             Value::Null => "null".to_string(),
             Value::Bool(b) => b.to_string(),
-            Value::Num(n) => n.to_string(),
+            Value::Float(n) => n.to_string(),
             Value::Object(idx) => match &self.heap.objects[*idx] {
                 Object::String(s) => s.clone(),
                 Object::Function(f) => format!("<fn {}>", f.name),
@@ -219,7 +219,7 @@ impl<'a> VM<'a> {
                             label: "Expected an enum here".to_string(),
                         }));
                     };
-                    self.stack.push(Value::Num(instance.tag as f64));
+                    self.stack.push(Value::Float(instance.tag as f64));
                 }
                 // --- FIX: Implement GetEnumPayload opcode ---
                 Opcode::GetEnumPayload => {
@@ -779,8 +779,8 @@ impl<'a> VM<'a> {
                         self.error(RuntimeError::stack_underflow(Opcode::Add, src, span))
                     })?;
                     match (a, b) {
-                        (Value::Num(a_n), Value::Num(b_n)) => {
-                            self.stack.push(Value::Num(a_n + b_n))
+                        (Value::Float(a_n), Value::Float(b_n)) => {
+                            self.stack.push(Value::Float(a_n + b_n))
                         }
                         (Value::Object(a_idx), Value::Object(b_idx)) => {
                             if let (Object::String(a_s), Object::String(b_s)) =
@@ -843,7 +843,7 @@ impl<'a> VM<'a> {
                     })?;
 
                     match (callee, index_val) {
-                        (Value::Object(s_idx), Value::Num(n)) => {
+                        (Value::Object(s_idx), Value::Float(n)) => {
                             if let Object::String(s) = &self.heap.objects[s_idx] {
                                 let idx = n as usize;
                                 if let Some(c) = s.chars().nth(idx) {
@@ -883,7 +883,7 @@ impl<'a> VM<'a> {
                 Opcode::Divide => self.binary_op(|a, b| a / b)?,
                 Opcode::Negate => {
                     let v = self.pop_number()?;
-                    self.stack.push(Value::Num(-v));
+                    self.stack.push(Value::Float(-v));
                 }
                 Opcode::Subtract => self.binary_op(|a, b| a - b)?,
                 Opcode::Log => {
@@ -1068,7 +1068,7 @@ impl<'a> VM<'a> {
 
     fn pop_number(&mut self) -> Result<f64, RuntimeError> {
         match self.stack.pop() {
-            Some(Value::Num(n)) => Ok(n),
+            Some(Value::Float(n)) => Ok(n),
             _ => {
                 let (src, span) = self.get_context();
                 Err(self.error(RuntimeError::TypeError {
@@ -1087,7 +1087,7 @@ impl<'a> VM<'a> {
     {
         let b = self.pop_number()?;
         let a = self.pop_number()?;
-        self.stack.push(Value::Num(op(a, b)));
+        self.stack.push(Value::Float(op(a, b)));
         Ok(())
     }
 }

@@ -9,7 +9,7 @@ use crate::ast::{
     self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator,
     BreakStatement, EnumDeclarationStatement, Expression, FunctionCallExpression,
     GroupedExpression, Identifier, IfStatement, IndexExpression, LetStatement, LoopStatement,
-    MatchStatement, MemberAssignmentStatement, NumLiteral, Program, ReturnStatement, Statement,
+    MatchStatement, MemberAssignmentStatement, FloatLiteral, Program, ReturnStatement, Statement,
     StringLiteral, Type, VariantDeclaration, WhileStatement,
 };
 
@@ -1343,7 +1343,7 @@ impl<'a> Parser<'a> {
         let tok = cur.0.clone();
         let span = cur.1;
         match tok {
-            LanguageToken::Num(n) => Ok(Expression::NumLiteral(NumLiteral { value: n, span })),
+            LanguageToken::Num(n) => Ok(Expression::FloatLiteral(FloatLiteral { value: n, span })),
             LanguageToken::Ident(s) => {
                 if self
                     .peek()

@@ -292,7 +292,7 @@ impl<'a> Compiler<'a> {
     /// This is a simplified form of type checking for constructor validation.
     fn infer_expression_type(&self, expr: &Expression) -> Option<&'static str> {
         match expr {
-            Expression::NumLiteral(_) => Some("num"),
+            Expression::FloatLiteral(_) => Some("f64"),
             Expression::StringLiteral(_) => Some("string"),
             Expression::BoolLiteral(_) => Some("bool"),
             // we can't know the type of variables or function calls at this stage,
@@ -893,7 +893,7 @@ impl<'a> Compiler<'a> {
                     self.chunk.write_byte(Opcode::Dup as u8, arm.pattern.span);
                     self.chunk
                         .write_byte(Opcode::GetEnumTag as u8, arm.pattern.span);
-                    let tag_idx = self.chunk.add_constant(Value::Num(expected_tag as f64));
+                    let tag_idx = self.chunk.add_constant(Value::Float(expected_tag as f64));
                     self.emit_constant(tag_idx, arm.pattern.span);
                     self.chunk.write_byte(Opcode::Equal as u8, arm.pattern.span);
 
@@ -1251,8 +1251,8 @@ impl<'a> Compiler<'a> {
                     BinaryOperator::Leq => self.chunk.write_byte(Opcode::Leq as u8, op_span),
                 }
             }
-            Expression::NumLiteral(n) => {
-                let idx = self.chunk.add_constant(Value::Num(n.value));
+            Expression::FloatLiteral(n) => {
+                let idx = self.chunk.add_constant(Value::Float(n.value));
                 self.emit_constant(idx, n.span);
             }
             Expression::FunctionCall(function_call_expression) => {
