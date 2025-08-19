@@ -264,8 +264,18 @@ impl<'a> Parser<'a> {
             .peek()
             .map_or(false, |(t, _)| *t == LanguageToken::Indent)
         {
-            // CASE 1: A standard, multi-line indented block.
+            // Case 1: An indented block follows.
             self.expect(LanguageToken::Indent)?;
+
+            // Handle an explicitly empty indented block.
+            if self
+                .peek()
+                .map_or(false, |(t, _)| *t == LanguageToken::Dedent)
+            {
+                self.expect(LanguageToken::Dedent)?;
+                return Ok(vec![]);
+            }
+
             let mut statements = Vec::new();
             while !self
                 .peek()
@@ -273,23 +283,11 @@ impl<'a> Parser<'a> {
             {
                 statements.push(self.parse_statement()?);
             }
-            self.expect(LanguageToken::Dedent)?; // CRUCIAL: Consume the closing Dedent.
+            self.expect(LanguageToken::Dedent)?;
             Ok(statements)
-        } else if self
-            .peek()
-            .map_or(false, |(t, _)| *t == LanguageToken::Newline)
-        {
-            // CASE 2: A newline after a ':', but no indentation. This is an error.
-            let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline for error reporting.
-            Err(ParserError::IndentationError {
-                message: "Expected an indented block.".to_string(),
-                help_message: "The line following a ':' must be indented.".to_string(),
-                src: create_named_source(),
-                span,
-            })
         } else {
-            // CASE 3: A single statement on the same line as the ':'.
-            Ok(vec![self.parse_statement()?])
+            // Case 2: No indentation follows. The block is considered empty.
+            Ok(vec![])
         }
     }
 
@@ -322,39 +320,9 @@ impl<'a> Parser<'a> {
         let condition = self.parse_expression()?;
         self.expect(LanguageToken::Colon)?;
 
-        let body = if self
-            .peek()
-            .map_or(false, |(t, _)| *t == LanguageToken::Indent)
-        {
-            // Multi-line block
-            self.expect(LanguageToken::Indent)?;
-            let mut statements = Vec::new();
-            while !self
-                .peek()
-                .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
-            {
-                statements.push(self.parse_statement()?);
-            }
-            let (_, _dedent_span) = self.expect(LanguageToken::Dedent)?;
-            statements
-        } else if self
-            .peek()
-            .map_or(false, |(t, _)| *t == LanguageToken::Newline)
-        {
-            // If there's a newline but no indent, it's an indentation error
-            let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline
-            return Err(ParserError::IndentationError {
-                message: "Expected an indented block after 'while' condition.".to_string(),
-                help_message: "Blocks of code (like while loops) must be indented.".to_string(),
-                src: create_named_source(),
-                span,
-            });
-        } else {
-            // If it's not an indent and not a newline, it's a single-line statement
-            vec![self.parse_statement()?]
-        };
+        let body = self.parse_block()?;
 
-        let end_span = body.last().map_or(while_span, |s| s.span());
+        let end_span = body.last().map(|s| s.span()).unwrap_or(while_span);
 
         Ok(Statement::While(WhileStatement {
             condition,
@@ -900,39 +868,9 @@ impl<'a> Parser<'a> {
         let (_, loop_span) = self.expect(LanguageToken::Loop)?;
         self.expect(LanguageToken::Colon)?;
 
-        let body = if self
-            .peek()
-            .map_or(false, |(t, _)| *t == LanguageToken::Indent)
-        {
-            // Multi-line block
-            self.expect(LanguageToken::Indent)?;
-            let mut statements = Vec::new();
-            while !self
-                .peek()
-                .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
-            {
-                statements.push(self.parse_statement()?);
-            }
-            let (_, _dedent_span) = self.expect(LanguageToken::Dedent)?;
-            statements
-        } else if self
-            .peek()
-            .map_or(false, |(t, _)| *t == LanguageToken::Newline)
-        {
-            // If there's a newline but no indent, it's an indentation error
-            let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline
-            return Err(ParserError::IndentationError {
-                message: "Expected an indented block after 'loop' declaration.".to_string(),
-                help_message: "Blocks of code (like loop bodies) must be indented.".to_string(),
-                src: create_named_source(),
-                span,
-            });
-        } else {
-            // If it's not an indent and not a newline, it's a single-line statement
-            vec![self.parse_statement()?]
-        };
+        let body = self.parse_block()?;
 
-        let end_span = body.last().map_or(loop_span, |s| s.span());
+        let end_span = body.last().map(|s| s.span()).unwrap_or(loop_span);
 
         Ok(LoopStatement {
             body,
@@ -1043,39 +981,12 @@ impl<'a> Parser<'a> {
         let condition = self.parse_expression()?;
         self.expect(LanguageToken::Colon)?;
 
-        let then_branch = if self
-            .peek()
-            .map_or(false, |(t, _)| *t == LanguageToken::Indent)
-        {
-            // Multi-line block
-            self.expect(LanguageToken::Indent)?;
-            let mut statements = Vec::new();
-            while !self
-                .peek()
-                .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
-            {
-                statements.push(self.parse_statement()?);
-            }
-            let (_, _dedent_span) = self.expect(LanguageToken::Dedent)?;
-            statements
-        } else if self
-            .peek()
-            .map_or(false, |(t, _)| *t == LanguageToken::Newline)
-        {
-            // If there's a newline but no indent, it's an indentation error
-            let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline
-            return Err(ParserError::IndentationError {
-                message: "Expected an indented block after 'if' condition.".to_string(),
-                help_message: "Blocks of code (like if statements) must be indented.".to_string(),
-                src: create_named_source(),
-                span,
-            });
-        } else {
-            // Single-line statement
-            vec![self.parse_statement()?]
-        };
+        let then_branch = self.parse_block()?;
 
-        let mut end_span = then_branch.last().unwrap().span();
+        let mut end_span = then_branch
+            .last()
+            .map(|s| s.span())
+            .unwrap_or_else(|| self.current_span());
         let else_branch = if self
             .peek()
             .map_or(false, |(t, _)| *t == LanguageToken::Else)
@@ -1083,39 +994,10 @@ impl<'a> Parser<'a> {
             self.advance(); // consume 'else'
             self.expect(LanguageToken::Colon)?;
 
-            let else_statements = if self
-                .peek()
-                .map_or(false, |(t, _)| *t == LanguageToken::Indent)
-            {
-                // Multi-line else block
-                self.expect(LanguageToken::Indent)?;
-                let mut statements = Vec::new();
-                while !self
-                    .peek()
-                    .map_or(true, |(t, _)| *t == LanguageToken::Dedent)
-                {
-                    statements.push(self.parse_statement()?);
-                }
-                let (_, _dedent_span) = self.expect(LanguageToken::Dedent)?;
-                statements
-            } else if self
-                .peek()
-                .map_or(false, |(t, _)| *t == LanguageToken::Newline)
-            {
-                // If there's a newline but no indent, it's an indentation error
-                let (_, span) = self.expect(LanguageToken::Newline)?; // Consume the newline
-                return Err(ParserError::IndentationError {
-                    message: "Expected an indented block after 'else' keyword.".to_string(),
-                    help_message: "Blocks of code (like else statements) must be indented."
-                        .to_string(),
-                    src: create_named_source(),
-                    span,
-                });
-            } else {
-                // Single-line else
-                vec![self.parse_statement()?]
-            };
-            end_span = else_statements.last().unwrap().span();
+            let else_statements = self.parse_block()?;
+            if let Some(last_stmt) = else_statements.last() {
+                end_span = last_stmt.span();
+            }
             Some(else_statements)
         } else {
             None
