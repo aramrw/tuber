@@ -6,6 +6,16 @@ use num_traits::FromPrimitive;
 use rapidhash::fast::RapidHashMap as HashMap;
 use thiserror::Error;
 
+impl RuntimeError {
+    pub fn stack_underflow(operation: Opcode, src: NamedSource<String>, span: SourceSpan) -> Self {
+        RuntimeError::StackUnderflow {
+            operation,
+            src,
+            span: span.into(),
+        }
+    }
+}
+
 #[derive(Error, Debug, miette::Diagnostic)]
 #[error("Runtime Error")]
 pub enum RuntimeError {
@@ -29,6 +39,15 @@ pub enum RuntimeError {
         span: SourceSpan,
         // We add a field to hold our dynamic message.
         label: String,
+    },
+
+    #[error("Stack underflow during '{operation}' operation")]
+    StackUnderflow {
+        operation: Opcode,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Operation failed here due to empty stack")]
+        span: SourceSpan,
     },
 
     #[error("Undefined variable: '{name}'")]
@@ -170,16 +189,10 @@ impl<'a> VM<'a> {
             })?;
 
             match opcode {
-                Opcode::Subtract => self.binary_op(|a, b| a - b)?,
-                // --- FIX: Implement Dup opcode ---
                 Opcode::Dup => {
                     let value = self.stack.last().cloned().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow on Dup".into(),
-                            src,
-                            span,
-                        })
+                        self.error(RuntimeError::stack_underflow(Opcode::Dup, src, span))
                     })?;
                     self.stack.push(value);
                 }
@@ -188,24 +201,14 @@ impl<'a> VM<'a> {
                     let a = self.pop_number()?;
                     self.stack.push(Value::Bool(a <= b));
                 }
-                // --- FIX: Implement GetEnumTag opcode ---
                 Opcode::GetEnumTag => {
                     let enum_val = self.stack.last().cloned().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow getting enum tag".into(),
-                            src,
-                            span,
-                        })
+                        self.error(RuntimeError::stack_underflow(Opcode::GetEnumTag, src, span))
                     })?;
                     let Value::Object(idx) = enum_val else {
                         let (src, span) = self.get_context();
-                        return Err(self.error(RuntimeError::TypeError {
-                            message: "Can only get tags from enums.".into(),
-                            src,
-                            span,
-                            label: "Expected an enum here".to_string(),
-                        }));
+                        return Err(RuntimeError::stack_underflow(Opcode::GetEnumTag, src, span));
                     };
                     let Object::Enum(instance) = &self.heap.objects[idx] else {
                         let (src, span) = self.get_context();
@@ -222,11 +225,11 @@ impl<'a> VM<'a> {
                 Opcode::GetEnumPayload => {
                     let enum_val = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow getting enum payload".into(),
+                        self.error(RuntimeError::stack_underflow(
+                            Opcode::GetEnumPayload,
                             src,
                             span,
-                        })
+                        ))
                     })?;
                     let Value::Object(idx) = enum_val else {
                         let (src, span) = self.get_context();
@@ -441,11 +444,11 @@ impl<'a> VM<'a> {
 
                     let payload = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow building enum payload".into(),
+                        return self.error(RuntimeError::stack_underflow(
+                            Opcode::BuildEnum,
                             src,
                             span,
-                        })
+                        ));
                     })?;
 
                     // 3. Create the instance and wrap it in an `Object`.
@@ -461,11 +464,7 @@ impl<'a> VM<'a> {
                 Opcode::Pop => {
                     self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow on Pop".into(),
-                            src,
-                            span,
-                        })
+                        self.error(RuntimeError::stack_underflow(Opcode::Pop, src, span))
                     })?;
                 }
                 Opcode::GetLocal => {
@@ -488,11 +487,7 @@ impl<'a> VM<'a> {
                         .pop()
                         .ok_or_else(|| {
                             let (src, span) = self.get_context();
-                            self.error(RuntimeError::GeneralError {
-                                message: "Stack underflow on SetLocal".into(),
-                                src,
-                                span,
-                            })
+                            self.error(RuntimeError::stack_underflow(Opcode::SetLocal, src, span))
                         })?
                         .clone();
                     self.stack[frame.stack_start + slot] = val;
@@ -505,11 +500,7 @@ impl<'a> VM<'a> {
                         .pop()
                         .ok_or_else(|| {
                             let (src, span) = self.get_context();
-                            self.error(RuntimeError::GeneralError {
-                                message: "Stack underflow on SetLocal16".into(),
-                                src,
-                                span,
-                            })
+                            self.error(RuntimeError::stack_underflow(Opcode::SetLocal16, src, span))
                         })?
                         .clone();
                     self.stack[frame.stack_start + slot] = val;
@@ -517,11 +508,7 @@ impl<'a> VM<'a> {
                 Opcode::Return => {
                     let return_value = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow on return".into(),
-                            src,
-                            span,
-                        })
+                        self.error(RuntimeError::stack_underflow(Opcode::Return, src, span))
                     })?;
                     let frame = self.frames.pop().unwrap();
                     if self.frames.is_empty() {
@@ -579,11 +566,11 @@ impl<'a> VM<'a> {
                     };
                     let val = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow for define".into(),
+                        self.error(RuntimeError::stack_underflow(
+                            Opcode::DefineGlobal,
                             src,
                             span,
-                        })
+                        ))
                     })?;
                     self.globals.insert(name, val);
                 }
@@ -615,11 +602,11 @@ impl<'a> VM<'a> {
                     };
                     let val = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow for define".into(),
+                        self.error(RuntimeError::stack_underflow(
+                            Opcode::DefineGlobal16,
                             src,
                             span,
-                        })
+                        ))
                     })?;
                     self.globals.insert(name, val);
                 }
@@ -652,11 +639,7 @@ impl<'a> VM<'a> {
                     // --- FIX: Use .last().cloned() to PEEK instead of POP ---
                     let val = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow for set".into(),
-                            src,
-                            span,
-                        })
+                        self.error(RuntimeError::stack_underflow(Opcode::SetGlobal, src, span))
                     })?;
                     if self.globals.insert(name.clone(), val).is_none() {
                         self.globals.remove(&name);
@@ -697,11 +680,11 @@ impl<'a> VM<'a> {
                     // --- FIX: Use .last().cloned() to PEEK instead of POP ---
                     let val = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow for set".into(),
+                        self.error(RuntimeError::stack_underflow(
+                            Opcode::SetGlobal16,
                             src,
                             span,
-                        })
+                        ))
                     })?;
                     if self.globals.insert(name.clone(), val).is_none() {
                         self.globals.remove(&name);
@@ -789,19 +772,11 @@ impl<'a> VM<'a> {
                 Opcode::Add => {
                     let b = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow".into(),
-                            src,
-                            span,
-                        })
+                        self.error(RuntimeError::stack_underflow(Opcode::Add, src, span))
                     })?;
                     let a = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow".into(),
-                            src,
-                            span,
-                        })
+                        self.error(RuntimeError::stack_underflow(Opcode::Add, src, span))
                     })?;
                     match (a, b) {
                         (Value::Num(a_n), Value::Num(b_n)) => {
@@ -896,7 +871,7 @@ impl<'a> VM<'a> {
                         _ => {
                             let (src, span) = self.get_context();
                             return Err(self.error(RuntimeError::TypeError {
-                                message: "Can only index strings with numbers for now.".into(),
+                                message: "Can only index strings with numbers".into(),
                                 src,
                                 span,
                                 label: "This type cannot be indexed".to_string(),
@@ -904,13 +879,13 @@ impl<'a> VM<'a> {
                         }
                     }
                 }
-                Opcode::Subtract => self.binary_op(|a, b| a - b)?,
                 Opcode::Multiply => self.binary_op(|a, b| a * b)?,
                 Opcode::Divide => self.binary_op(|a, b| a / b)?,
                 Opcode::Negate => {
                     let v = self.pop_number()?;
                     self.stack.push(Value::Num(-v));
                 }
+                Opcode::Subtract => self.binary_op(|a, b| a - b)?,
                 Opcode::Log => {
                     let arg_count = self.read_byte() as usize;
                     if arg_count == 0 {
@@ -978,11 +953,11 @@ impl<'a> VM<'a> {
                     let addr = self.read_u16() as usize;
                     let cond = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow for JumpIfFalse".into(),
+                        self.error(RuntimeError::stack_underflow(
+                            Opcode::JumpIfFalse,
                             src,
                             span,
-                        })
+                        ))
                     })?;
 
                     let is_false = self.is_falsey(&cond);
@@ -994,49 +969,29 @@ impl<'a> VM<'a> {
                 Opcode::Equal => {
                     let b = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow".into(),
-                            src,
-                            span,
-                        })
+                        self.error(RuntimeError::stack_underflow(Opcode::Equal, src, span))
                     })?;
                     let a = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow".into(),
-                            src,
-                            span,
-                        })
+                        self.error(RuntimeError::stack_underflow(Opcode::Equal, src, span))
                     })?;
                     self.stack.push(Value::Bool(a == b));
                 }
                 Opcode::NotEqual => {
                     let b = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow".into(),
-                            src,
-                            span,
-                        })
+                        self.error(RuntimeError::stack_underflow(Opcode::NotEqual, src, span))
                     })?;
                     let a = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow".into(),
-                            src,
-                            span,
-                        })
+                        self.error(RuntimeError::stack_underflow(Opcode::NotEqual, src, span))
                     })?;
                     self.stack.push(Value::Bool(a != b));
                 }
                 Opcode::Not => {
                     let value = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow on Not".into(),
-                            src,
-                            span,
-                        })
+                        self.error(RuntimeError::stack_underflow(Opcode::Not, src, span))
                     })?;
                     let is_falsey = self.is_falsey(&value);
                     self.stack.push(Value::Bool(is_falsey));
@@ -1059,11 +1014,7 @@ impl<'a> VM<'a> {
                 Opcode::TypeOf => {
                     let value = self.stack.pop().ok_or_else(|| {
                         let (src, span) = self.get_context();
-                        self.error(RuntimeError::GeneralError {
-                            message: "Stack underflow on TypeOf".into(),
-                            src,
-                            span,
-                        })
+                        self.error(RuntimeError::stack_underflow(Opcode::TypeOf, src, span))
                     })?;
                     let type_name = value.type_name();
                     let new_obj = Object::String(type_name.to_string());
@@ -1076,14 +1027,15 @@ impl<'a> VM<'a> {
                     for _ in 0..num_elements {
                         elements.push(self.stack.pop().ok_or_else(|| {
                             let (src, span) = self.get_context();
-                            self.error(RuntimeError::GeneralError {
-                                message: "Stack underflow building vector".into(),
+                            self.error(RuntimeError::stack_underflow(
+                                Opcode::BuildVector,
                                 src,
                                 span,
-                            })
+                            ))
                         })?);
                     }
-                    elements.reverse(); // Elements were popped in reverse order
+                    // Elements were popped in reverse order
+                    elements.reverse();
 
                     let new_vector_obj = Object::Vector(elements);
                     let obj_idx = self.heap.add_object(new_vector_obj);

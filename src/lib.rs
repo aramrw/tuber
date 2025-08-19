@@ -13,7 +13,7 @@ mod bytecode;
 mod compiler;
 pub mod heap;
 mod parser;
-mod ptr;
+//mod ptr;
 mod vm;
 
 pub use crate::bytecode::{Chunk, Opcode, Value};
@@ -193,10 +193,4 @@ pub fn lex(input: &str, file_name: &str) -> miette::Result<Vec<(LanguageToken, S
         .collect();
 
     Ok(final_tokens)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
 }

@@ -33,7 +33,7 @@ pub enum CompilerError {
         span: SourceSpan,
     },
 
-    #[error("No `main` function found.")]
+    #[error("No main function found")]
     #[diagnostic(help("Binaries must contain a `fn main()` to serve as the entry point"))]
     MainFunctionNotFound {
         #[source_code]

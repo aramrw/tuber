@@ -3,9 +3,6 @@ use crate::ast::MatchPattern;
 use logos::Logos;
 use miette::{NamedSource, SourceSpan};
 
-#[derive(Default)]
-pub struct IndentLevel(usize);
-
 use crate::SOURCE_CONTEXT;
 use crate::ast::{
     self, AssignmentOperator, AssignmentStatement, BinaryExpression, BinaryOperator,
@@ -481,7 +478,7 @@ impl<'a> Parser<'a> {
         name: Identifier,
     ) -> miette::Result<AssignmentStatement, ParserError> {
         let span_before_op = self.current_span();
-        let (op_tok, op_span) =
+        let (op_tok, _op_span) =
             self.advance()
                 .ok_or_else(|| ParserError::UnexpectedEndOfInput {
                     span: span_before_op,
@@ -772,53 +769,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // This function handles everything *before* the `fn` keyword. It loops to
-    // allow for multiple prefixes, like `<self> <user>`.
-    fn parse_function_prefixes(
-        &mut self,
-    ) -> miette::Result<(ast::FunctionKind, Option<ast::Type>, Option<SourceSpan>), ParserError>
-    {
-        let mut kind = ast::FunctionKind::Normal;
-        let mut return_type = None;
-        let mut start_span: Option<SourceSpan> = None;
-
-        loop {
-            if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Lt) {
-                if start_span.is_none() {
-                    start_span = Some(self.peek().unwrap().1);
-                }
-
-                // look ahead to see if this is `self` or a type annotation.
-                if let Some((LanguageToken::Ident(s), _)) = self.tokens.get(self.current + 1) {
-                    // if it's a method prefix.
-                    if s == "self" {
-                        self.advance(); // consume 'self'
-                        kind = ast::FunctionKind::Method;
-                        continue; // loop again for a possible return type.
-                    }
-                }
-
-                // If it wasn't `self`, it must be a return type prefix.
-                //self.advance(); // consume '<'
-                let (type_name_tok, type_name_span) = self.expect_identifier()?;
-                let type_ident = Identifier {
-                    name: match type_name_tok {
-                        LanguageToken::Ident(s) => s,
-                        _ => unreachable!(),
-                    },
-                    span: type_name_span,
-                };
-                //self.expect(LanguageToken::Gt)?; // consume '>'
-                return_type = Some(ast::Type::Identifier(type_ident));
-            } else {
-                // no more prefixes found.
-                break;
-            }
-        }
-
-        Ok((kind, return_type, start_span))
-    }
-
     // This function handles everything after the function signature's `:`. It correctly
     // parses both single-line statements and indented blocks.
     fn parse_function_body(&mut self) -> miette::Result<Vec<ast::Statement>, ParserError> {
@@ -1083,60 +1033,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_assignment_statement(
-        &mut self,
-        name: Identifier,
-        _name_span: SourceSpan,
-    ) -> miette::Result<AssignmentStatement, ParserError> {
-        let span_before_advance = self.current_span();
-        let next = self
-            .advance()
-            .ok_or_else(|| ParserError::UnexpectedEndOfInput {
-                span: span_before_advance,
-                src: create_named_source(),
-            })?;
-        let op = next.0.clone();
-        let op_span = next.1;
-
-        let operator = match op {
-            LanguageToken::Assign => AssignmentOperator::Assign,
-            LanguageToken::PlusAssign => AssignmentOperator::PlusAssign,
-            _ => {
-                return Err(ParserError::UnexpectedToken {
-                    found: op.clone(),
-                    expected: None,
-                    expected_msg: "Expected assignment operator".to_string(),
-                    span: op_span,
-                    src: create_named_source(),
-                });
-            }
-        };
-
-        let value = self.parse_expression()?;
-
-        let span_before_advance = self.current_span();
-        let (semi_tok, semi_span) =
-            self.advance()
-                .ok_or_else(|| ParserError::UnexpectedEndOfInput {
-                    span: span_before_advance,
-                    src: create_named_source(),
-                })?;
-        if *semi_tok != LanguageToken::Semicolon {
-            return Err(ParserError::ExpectedSemicolon {
-                found: semi_tok.clone(),
-                span: *semi_span,
-                src: create_named_source(),
-            });
-        }
-
-        Ok(AssignmentStatement {
-            name: name.clone(),
-            operator,
-            value,
-            span: combine_spans(name.span, *semi_span),
-        })
-    }
-
     fn parse_if_statement(&mut self) -> miette::Result<IfStatement, ParserError> {
         let (_, if_span) = self.expect(LanguageToken::If)?;
         let condition = self.parse_expression()?;
@@ -1346,22 +1242,6 @@ impl<'a> Parser<'a> {
                 _ => (),
             }
             break;
-        }
-        Ok(expr)
-    }
-
-    fn parse_call_expression(&mut self) -> miette::Result<Expression, ParserError> {
-        let mut expr = self.parse_primary_expression()?;
-
-        loop {
-            if self
-                .peek()
-                .map_or(false, |(t, _)| *t == LanguageToken::LeftParenthesis)
-            {
-                expr = self.finish_call_expression(expr)?;
-            } else {
-                break;
-            }
         }
         Ok(expr)
     }

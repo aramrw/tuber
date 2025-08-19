@@ -1,3 +1,4 @@
+#![allow(warnings)]
 // in borrow_checker/bc.rs
 
 use rapidhash::fast::RapidHashMap as HashMap;
