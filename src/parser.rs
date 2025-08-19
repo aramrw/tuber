@@ -46,7 +46,7 @@ pub enum LanguageToken {
     #[token("\n")]
     Newline,
 
-    #[regex("[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string(), priority = 3)]
+    #[regex("[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
     Ident(String),
 
     #[token(".")]
@@ -64,7 +64,7 @@ pub enum LanguageToken {
     #[token("?")]
     Question,
 
-    #[token("_")]
+    #[token("_", priority = 4)]
     Underscore,
 
     #[token("enum")]
@@ -598,10 +598,17 @@ impl<'a> Parser<'a> {
     fn parse_match_statement(&mut self) -> miette::Result<MatchStatement, ParserError> {
         let (_, start_span) = self.expect(LanguageToken::Match)?;
         let expression = self.parse_expression()?;
+
+        // --- CHANGE THIS LINE ---
+        // From:
+        // self.expect(LanguageToken::Colon)?;
+        // To:
         self.expect(LanguageToken::Question)?; // Now expects `?`
+        // --- END CHANGE ---
+
         self.expect(LanguageToken::Indent)?;
 
-        let mut arms = Vec::new();
+        let mut arms = Vec::with_capacity(5);
         while !self
             .peek()
             .map_or(true, |(t, _)| *t == LanguageToken::Dedent)

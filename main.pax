@@ -1,21 +1,17 @@
+// main.pax
+
 enum food:
 	apple,
-	pear,
+	seeds(num),
 
 fn main():
 	let item = ::apple;	
 	let maybe = true;
 
-	maybe ? log("said yes") 
-	_: log("said no")
-
-	item ? 
-		::apple () log("apple");
-		::pear () log("pear");
-	_: log("said no")
-
-	// or
 	match item ?
 		apple:
-		pear: 
-	_ => 
+			log("hello");
+		seeds(len):
+			log("{len}");
+		_:  // <-- Correctly indented
+			log("nothing found");
