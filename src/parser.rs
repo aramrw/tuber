@@ -707,6 +707,9 @@ impl<'a> Parser<'a> {
                     self.parse_object_declaration()?,
                 ));
             }
+            Some(LanguageToken::Fn) => {
+                return Ok(Statement::Function(self.parse_function_statement()?));
+            }
             Some(LanguageToken::Enum) => {
                 return Ok(Statement::EnumDeclaration(
                     self.parse_enum_declaration_statement()?,
@@ -731,17 +734,18 @@ impl<'a> Parser<'a> {
                     return Ok(Statement::Function(self.parse_function_statement()?));
                 }
             }
-            _ => {} // Not a keyword we recognize, proceed to expression parsing.
+            // Not a keyword, proceed to expression parsing
+            _ => {}
         }
 
         // If it's not a keyword-based statement, it must be an expression,
         // assignment, or member assignment.
         let expr = self.parse_expression()?;
 
-        // Now, decide what to do based on the token *after* the expression.
+        // decide what to do based on the token *after* the expression.
         match self.peek().map(|(t, _)| t) {
             Some(LanguageToken::Assign) | Some(LanguageToken::PlusAssign) => {
-                // It's an assignment. Check if the target is valid.
+                // assignment. check if target is valid
                 match expr {
                     Expression::Identifier(id) => {
                         Ok(Statement::Assignment(self.finish_assignment_statement(id)?))
@@ -750,14 +754,15 @@ impl<'a> Parser<'a> {
                         self.finish_member_assignment(ma)?,
                     )),
                     _ => {
-                        // This is an error, e.g., `(5 + 2) = 10;`
+                        // `(5 + 2) = 10;`
                         Err(ParserError::UnexpectedToken {
-                        found: self.peek().unwrap().0.clone(),
-                        expected: None,
-                        expected_msg: "Invalid assignment target. You can only assign to variables or object fields.".to_string(),
-                        span: expr.span(),
-                        src: create_named_source(),
-                    })
+                            found: self.peek().unwrap().0.clone(),
+                            expected: None,
+                            expected_msg: "You can only assign to variables or object fields"
+                                .to_string(),
+                            span: expr.span(),
+                            src: create_named_source(),
+                        })
                     }
                 }
             }
@@ -822,24 +827,31 @@ impl<'a> Parser<'a> {
     fn parse_function_statement(
         &mut self,
     ) -> miette::Result<ast::FunctionDeclarationStatement, ParserError> {
-        // Since we don't have `self fn` yet, the kind is always Normal for now.
-        // We'll add logic for `self` later when we implement methods.
         let kind = ast::FunctionKind::Normal;
 
-        // --- 1. Parse the Mandatory Return Type ---
-        // The parser's cursor is right at the start of the return type identifier.
-        let (return_type_tok, return_type_span) = self.expect_identifier()?;
-        let return_type_ident = Identifier {
-            name: match return_type_tok {
-                LanguageToken::Ident(s) => s,
-                _ => unreachable!(), // `expect_identifier` guarantees this is an Ident.
-            },
-            span: return_type_span,
-        };
-        // This is now a non-optional `Type`.
-        let return_type = ast::Type::Identifier(return_type_ident);
+        // --- 1. Conditionally Parse Return Type ---
+        let (return_type, start_span) =
+            if self.peek().map_or(false, |(t, _)| *t == LanguageToken::Fn) {
+                // Case: `fn main()...` - No return type. Synthesize a 'void' type.
+                let (_, fn_span) = self.peek().unwrap();
+                let void_ident = Identifier {
+                    name: "void".to_string(),
+                    span: (*fn_span), // Use the 'fn' token's span.
+                };
+                (ast::Type::Identifier(void_ident), *fn_span)
+            } else {
+                // Case: `string fn main()...` - Parse the identifier as the return type.
+                let (return_type_tok, return_type_span) = self.expect_identifier()?;
+                let return_type_ident = Identifier {
+                    name: match return_type_tok {
+                        LanguageToken::Ident(s) => s,
+                        _ => unreachable!(),
+                    },
+                    span: return_type_span,
+                };
+                (ast::Type::Identifier(return_type_ident), return_type_span)
+            };
 
-        // --- 2. Parse the Core Signature: `fn`, name, and parameters ---
         self.expect(LanguageToken::Fn)?;
 
         let (name_tok, name_span) = self.expect_identifier()?;
@@ -851,26 +863,19 @@ impl<'a> Parser<'a> {
             span: name_span,
         };
 
-        // This helper function can be reused as-is, since the `(...)` part hasn't changed.
         let parameters = self.parse_function_parameters()?;
 
-        // --- 3. Parse the Function Body ---
-        // This helper can also be reused, as the `:` and indented block logic is the same.
-        let body = self.parse_function_body()?;
+        self.expect(LanguageToken::Colon)?; // Expect the colon before the body
 
-        // --- 4. Assemble the final AST Node ---
-        // The total span starts from the return type and ends at the end of the body.
-        let start_span = return_type_span;
-        let end_span = body.last().map_or(start_span, |s| s.span());
+        let body = self.parse_block()?;
 
+        let end_span = body.last().map_or(name_span, |s| s.span());
         Ok(ast::FunctionDeclarationStatement {
             kind,
             name,
             parameters,
             body,
-            // We pass our non-optional `return_type` directly to the struct.
-            // This will satisfy the new AST definition.
-            return_type,
+            return_type, // This is now always a `Type`
             span: combine_spans(start_span, end_span),
         })
     }

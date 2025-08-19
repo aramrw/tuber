@@ -1,1 +1,4 @@
+fn test():
+
 fn main():
+	let x = 0;

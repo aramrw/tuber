@@ -22,6 +22,20 @@ pub enum CompilerError {
         span: SourceSpan,
     },
 
+    #[error("Cannot call empty function '{name}'")]
+    #[diagnostic(help(
+        "Empty functions can only be declared, add to it's body to be able to call it"
+    ))]
+    CallToEmptyFunction {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("'{name}' called here")]
+        span: SourceSpan,
+        #[label("'{name}' is declared here, but has no body")]
+        declaration_span: SourceSpan,
+    },
+
     #[error("'{object_name}' has no field named '{field_name}'.")]
     //#[diagnostic(help("Ensure you are using the correct field names defined in the object."))]
     UnknownField {
@@ -148,8 +162,10 @@ pub enum BuiltinFunction {
 }
 
 #[derive(Clone, Debug)]
-pub struct Global {
-    pub mutable: bool,
+pub enum Global {
+    Variable { mutable: bool },
+    // Store the span of the function declaration for rich error messages.
+    EmptyFunction { declaration_span: SourceSpan },
 }
 
 pub struct Compiler<'a> {
@@ -286,6 +302,21 @@ impl<'a> Compiler<'a> {
         &mut self,
         func: FunctionDeclarationStatement,
     ) -> miette::Result<(), CompilerError> {
+         let name = func.name.name.clone();
+
+        //  check if the function is empty and not 'main'.
+        if func.body.is_empty() && name != "main" {
+            // if so, register it as a declaration-only placeholder.
+            // we do not compile it, but the compiler is now aware of it.
+            self.globals.write().insert(
+                name,
+                Global::EmptyFunction {
+                    declaration_span: func.span,
+                },
+            );
+            return Ok(());
+        }
+
         // --- Stage 1: Register the function in the parent compiler's scope ---
         let name = func.name.name.clone();
         if self.globals.read().contains_key(&name) {
@@ -295,7 +326,9 @@ impl<'a> Compiler<'a> {
                 src: self.named_source.clone(),
             });
         }
-        self.globals.write().insert(name, Global { mutable: false });
+        self.globals
+            .write()
+            .insert(name, Global::Variable { mutable: false });
 
         // --- Stage 2: Create a dedicated compiler instance FOR THE FUNCTION BODY ---
         // This new compiler has its own local scope and bytecode chunk,
@@ -412,7 +445,17 @@ impl<'a> Compiler<'a> {
 
         // If not found in locals, check globals.
         if let Some(global) = self.globals.read().get(name) {
-            return Some((SymbolLocation::Global, global.mutable));
+            match global {
+                Global::Variable { mutable } => {
+                    return Some((SymbolLocation::Global, *mutable));
+                }
+                // An empty function is a valid symbol, but it's not a variable.
+                // For the purposes of assignment checks, we treat it as immutable.
+                // The function call logic will handle the specific error.
+                Global::EmptyFunction { .. } => {
+                    return Some((SymbolLocation::Global, false));
+                }
+            }
         }
 
         None
@@ -449,7 +492,7 @@ impl<'a> Compiler<'a> {
                     // It immediately updates its own state
                     self.globals.write().insert(
                         ls.name.name.clone(),
-                        Global {
+                        Global::Variable {
                             mutable: ls.mutable,
                         },
                     );
@@ -491,7 +534,8 @@ impl<'a> Compiler<'a> {
                 }
                 self.globals.write().insert(
                     decl.name.name.clone(),
-                    Global { mutable: false }, // Classes are immutable bindings.
+                    // classes are immutable
+                    Global::Variable { mutable: false },
                 );
 
                 // 1. Create a runtime representation of the class.
