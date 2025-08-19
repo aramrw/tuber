@@ -5,7 +5,7 @@ enum food:
 fn main():
 	let test = ::apple;	
 
-	// match test ?
-	//	::apple: eat();
-	//	::pear: 
-	// _ => // 
+	 match test ?
+		apple: eat();
+		pear: 
+	 _ => // 

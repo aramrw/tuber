@@ -210,11 +210,20 @@ pub struct BlockStatement {
 }
 
 #[derive(Debug, PartialEq, Clone)]
+pub enum MatchPatternKind {
+    Variant {
+        // Now optional, to handle shorthand `apple:`
+        enum_name: Option<Identifier>,
+        variant_name: Identifier,
+        binding: Option<Identifier>,
+    },
+    // for the `_` pattern
+    Wildcard,
+}
+
+#[derive(Debug, PartialEq, Clone)]
 pub struct MatchPattern {
-    pub enum_name: Option<Identifier>,
-    pub variant_name: Identifier,
-    // variable to bind the payload to, e.g., `message`
-    pub binding: Option<Identifier>,
+    pub kind: MatchPatternKind,
     pub span: SourceSpan,
 }
 
@@ -269,12 +278,6 @@ impl Statement {
             Statement::Match(s) => s.span,
         }
     }
-}
-
-#[derive(Debug, PartialEq, Clone)]
-pub struct Identifier {
-    pub name: String,
-    pub span: SourceSpan,
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -340,6 +343,12 @@ pub struct UnaryExpression {
 pub struct IndexExpression {
     pub callee: Box<Expression>,
     pub index: Box<Expression>,
+    pub span: SourceSpan,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct Identifier {
+    pub name: String,
     pub span: SourceSpan,
 }
 

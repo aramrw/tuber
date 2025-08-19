@@ -64,7 +64,7 @@ pub enum RuntimeError {
         message: String,
         #[source_code]
         src: NamedSource<String>,
-        #[label("Here")]
+        #[label("here")]
         span: SourceSpan,
     },
 }

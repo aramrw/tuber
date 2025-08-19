@@ -1,5 +1,6 @@
 use crate::ast::MatchArm;
 use crate::ast::MatchPattern;
+use crate::ast::MatchPatternKind;
 use logos::Logos;
 use miette::{NamedSource, SourceSpan};
 
@@ -45,6 +46,9 @@ pub enum LanguageToken {
     #[token("\n")]
     Newline,
 
+    #[regex("[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string(), priority = 3)]
+    Ident(String),
+
     #[token(".")]
     Dot,
 
@@ -56,6 +60,12 @@ pub enum LanguageToken {
 
     Indent,
     Dedent,
+
+    #[token("?")]
+    Question,
+
+    #[token("_")]
+    Underscore,
 
     #[token("enum")]
     Enum,
@@ -159,9 +169,6 @@ pub enum LanguageToken {
     std::str::from_utf8(&buf[..i]).ok()?.parse::<f64>().ok()
 })]
     Num(f64),
-
-    #[regex("[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
-    Ident(String),
 
     #[token("break")]
     Break,
@@ -588,11 +595,10 @@ impl<'a> Parser<'a> {
         })
     }
 
-    // new function to parse a `match` statement
     fn parse_match_statement(&mut self) -> miette::Result<MatchStatement, ParserError> {
         let (_, start_span) = self.expect(LanguageToken::Match)?;
         let expression = self.parse_expression()?;
-        self.expect(LanguageToken::Colon)?;
+        self.expect(LanguageToken::Question)?; // Now expects `?`
         self.expect(LanguageToken::Indent)?;
 
         let mut arms = Vec::new();
@@ -612,77 +618,80 @@ impl<'a> Parser<'a> {
         })
     }
 
-    // New helper to parse a single arm like `Result::Ok(msg): ...`
+    // Replace the entire `parse_match_arm` function.
     fn parse_match_arm(&mut self) -> miette::Result<MatchArm, ParserError> {
-        let enum_name: Option<Identifier>;
-        let variant_name: Identifier;
-        let start_span: SourceSpan;
+        let pattern;
+        let pattern_start_span;
 
+        // Check for wildcard `_` first.
         if self
             .peek()
-            .map_or(false, |(t, _)| *t == LanguageToken::DoubleColon)
+            .map_or(false, |(t, _)| *t == LanguageToken::Underscore)
         {
-            // Case: ::Variant(binding)
-            let (_, colon_span) = self.expect(LanguageToken::DoubleColon)?;
-            start_span = colon_span;
-            enum_name = None;
-
-            let (variant_name_tok, variant_name_span) = self.expect_identifier()?;
-            variant_name = Identifier {
-                name: variant_name_tok.try_into_string().unwrap(),
-                span: variant_name_span,
+            let (_, span) = self.expect(LanguageToken::Underscore)?;
+            pattern_start_span = span;
+            pattern = MatchPattern {
+                kind: MatchPatternKind::Wildcard,
+                span,
             };
         } else {
-            // Case: Enum::Variant(binding)
-            let (enum_name_tok, enum_name_span) = self.expect_identifier()?;
-            start_span = enum_name_span;
-            enum_name = Some(Identifier {
-                name: enum_name_tok.try_into_string().unwrap(),
-                span: enum_name_span,
-            });
-            self.expect(LanguageToken::DoubleColon)?;
-            let (variant_name_tok, variant_name_span) = self.expect_identifier()?;
-            variant_name = Identifier {
-                name: variant_name_tok.try_into_string().unwrap(),
-                span: variant_name_span,
+            // Otherwise, parse a variant pattern (either full or shorthand).
+            let (enum_name, variant_name, start_span) =
+            // Look ahead one token to see if `::` exists.
+            if self.tokens.get(self.current + 1).map_or(false, |(t, _)| *t == LanguageToken::DoubleColon) {
+                // Full path: `Enum::Variant`
+                let (enum_tok, enum_span) = self.expect_identifier()?;
+                self.expect(LanguageToken::DoubleColon)?;
+                let (variant_tok, variant_span) = self.expect_identifier()?;
+                (Some(Identifier { name: enum_tok.try_into_string().unwrap(), span: enum_span }),
+                 Identifier { name: variant_tok.try_into_string().unwrap(), span: variant_span },
+                 enum_span)
+            } else {
+                // Shorthand: `variant`
+                let (variant_tok, variant_span) = self.expect_identifier()?;
+                (None,
+                 Identifier { name: variant_tok.try_into_string().unwrap(), span: variant_span },
+                 variant_span)
+            };
+
+            pattern_start_span = start_span;
+            let mut end_span = variant_name.span;
+
+            // Check for a binding like `(msg)`.
+            let binding = if self
+                .peek()
+                .map_or(false, |(t, _)| *t == LanguageToken::LeftParenthesis)
+            {
+                self.expect(LanguageToken::LeftParenthesis)?;
+                let (bind_tok, bind_span) = self.expect_identifier()?;
+                let (_, close_span) = self.expect(LanguageToken::RightParenthesis)?;
+                end_span = close_span;
+                Some(Identifier {
+                    name: bind_tok.try_into_string().unwrap(),
+                    span: bind_span,
+                })
+            } else {
+                None
+            };
+
+            pattern = MatchPattern {
+                kind: MatchPatternKind::Variant {
+                    enum_name,
+                    variant_name,
+                    binding,
+                },
+                span: combine_spans(start_span, end_span),
             };
         }
 
-        let mut end_span = variant_name.span;
-        let binding = if self
-            .peek()
-            .map_or(false, |(t, _)| *t == LanguageToken::LeftParenthesis)
-        {
-            self.expect(LanguageToken::LeftParenthesis)?;
-            let (binding_tok, binding_span) = self.expect_identifier()?;
-            let binding_name = Identifier {
-                name: binding_tok.try_into_string().unwrap(),
-                span: binding_span,
-            };
-            let (_, closing_span) = self.expect(LanguageToken::RightParenthesis)?;
-            end_span = closing_span;
-            Some(binding_name)
-        } else {
-            None
-        };
-
-        let pattern_span = combine_spans(start_span, end_span);
-        let pattern = MatchPattern {
-            enum_name,
-            variant_name,
-            binding,
-            span: pattern_span,
-        };
-
-        // Parse the body
-        self.expect(LanguageToken::Colon)?;
+        self.expect(LanguageToken::Colon)?; // Arms are still followed by `:`
         let body = self.parse_block()?;
-        let arm_end_span = body.last().map_or(pattern_span, |s| s.span());
+        let arm_end_span = body.last().map_or(pattern.span, |s| s.span());
 
         Ok(MatchArm {
             pattern,
             body,
-            span: combine_spans(pattern_span, arm_end_span),
+            span: combine_spans(pattern_start_span, arm_end_span),
         })
     }
 
