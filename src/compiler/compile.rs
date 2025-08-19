@@ -254,7 +254,15 @@ impl<'a> Compiler<'a> {
                     None
                 }
             }
-            // Other expression types can be added here as the type system grows.
+            Expression::Vector(_) => {
+                // <--- ADD THIS MATCH ARM
+                Some(Type::Identifier(Identifier {
+                    name: "Vector".to_string(),
+                    // A proper implementation would track spans better.
+                    // For now, an empty span is okay for type resolution.
+                    span: (0, 0).into(),
+                }))
+            }
             _ => None,
         }
     }
@@ -1267,8 +1275,62 @@ impl<'a> Compiler<'a> {
                 let idx = self.chunk.add_constant(Value::Float(n.value));
                 self.emit_constant(idx, n.span);
             }
-            Expression::FunctionCall(function_call_expression) => {
-                self.function_call_expression_branch(function_call_expression)?;
+            Expression::FunctionCall(fce) => {
+                // Check if this is a method call, e.g., `my_obj.my_method()`
+                if let Expression::MemberAccess(ma) = *fce.callee {
+                    // This is a method call.
+
+                    // 2. Resolve the object's type to find the mangled method name.
+                    //    We need to enhance our type resolution for this.
+                    //    I had to put this before `compile_expression`
+                    //    becuase it got paritally moved by the derefence of the box
+                    let object_type = self.resolve_expression_type(&ma.object);
+
+                    // 1. Compile the object (`my_obj`). Its value will be `self`.
+                    self.compile_expression(*ma.object)?;
+
+                    if let Some(Type::Identifier(type_ident)) = object_type {
+                        let type_name = type_ident.name;
+                        let method_name = ma.member.name;
+                        let mangled_name = format!("{}::{}", type_name, method_name);
+
+                        let fce_arguments_len = fce.arguments.len();
+                        // 3. Compile the arguments.
+                        for arg in fce.arguments {
+                            self.compile_expression(arg)?;
+                        }
+
+                        // 4. Find the compiled function in the globals.
+                        let (location, _) =
+                            self.resolve_symbol(&mangled_name).ok_or_else(|| {
+                                // A better error could be "method not found"
+                                CompilerError::UndefinedVariable {
+                                    name: mangled_name.clone(),
+                                    span: ma.span,
+                                    src: self.named_source.clone(),
+                                }
+                            })?;
+                        self.emit_get_op_for_location(location, &mangled_name, ma.span);
+
+                        // 5. Emit the call instruction. Arg count includes `self`.
+                        self.chunk.write_byte(Opcode::Call as u8, fce.span);
+                        self.chunk
+                            .write_byte((fce_arguments_len + 1) as u8, fce.span);
+                    } else {
+                        // We couldn't figure out the type of the object.
+                        // This is where a full type system becomes critical.
+                        // For now, let's error out.
+                        return Err(CompilerError::UndefinedVariable {
+                            name: "Could not resolve type for method call".to_string(),
+                            span: ma.span,
+                            src: self.named_source.clone(),
+                        });
+                    }
+                } else {
+                    // This is a regular function call, e.g., `log()`.
+                    // We delegate to the existing logic.
+                    self.function_call_expression_branch(fce)?;
+                }
             }
         }
         Ok(())
