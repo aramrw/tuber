@@ -63,3 +63,28 @@ num fn main()
 
 -> 0;
 ```
+
+enums
+```rust
+enum food:
+	apple,
+	pear,
+
+fn main():
+	let item = ::apple;	
+	let maybe = true;
+
+	maybe ? log("said yes") 
+	_: log("said no")
+
+	item ? 
+		::apple () log("apple");
+		::pear () log("pear");
+	_: log("said no")
+
+	// or
+	match item ?
+		apple:
+		pear: 
+	_ => 
+```

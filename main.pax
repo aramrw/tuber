@@ -3,9 +3,19 @@ enum food:
 	pear,
 
 fn main():
-	let test = ::apple;	
+	let item = ::apple;	
+	let maybe = true;
 
-	 match test ?
-		apple: eat();
+	maybe ? log("said yes") 
+	_: log("said no")
+
+	item ? 
+		::apple () log("apple");
+		::pear () log("pear");
+	_: log("said no")
+
+	// or
+	match item ?
+		apple:
 		pear: 
-	 _ => // 
+	_ => 
