@@ -1,17 +1,11 @@
 // main.pax
 
 enum color:
-	red,
-	white(string),
+   red,
+   white(string),
 
 fn main():
-	let chars = ["test"];
-	log(chars);
+   let chars = [color::white("#fff")];
+   log(chars);
 
-	let WHITE = color::white;
 
-	match WHITE ?
-		white(hex): 
-			log("{}", hex);
-		_: 
-			log("unknown color");
