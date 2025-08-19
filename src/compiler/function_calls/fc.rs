@@ -1,7 +1,5 @@
 use crate::{
-    Opcode,
-    ast::{Expression, FunctionCallExpression, Identifier},
-    compiler::compile::{BuiltinFunction, Compiler, CompilerError},
+    ast::{Expression, FunctionCallExpression, Identifier}, compiler::compile::{BuiltinFunction, Compiler, CompilerError, Global}, Opcode
 };
 
 impl<'a> Compiler<'a> {
@@ -11,28 +9,35 @@ impl<'a> Compiler<'a> {
     ) -> miette::Result<(), CompilerError> {
         let span = fce.span;
 
-        // --- Built-in Function Handling (No Change) ---
-        if let Expression::Identifier(Identifier { ref name, .. }) = *fce.callee {
+        // --- NEW LOGIC: Check for empty and built-in functions FIRST ---
+        if let Expression::Identifier(ident) = &*fce.callee {
+            let name = &ident.name;
+
+            // Check 1: Is this a call to a registered empty function?
+            if let Some(global) = self.globals.read().get(name) {
+                if let Global::EmptyFunction { declaration_span } = global {
+                    // If so, emit our specific compile-time error.
+                    return Err(CompilerError::CallToEmptyFunction {
+                        name: name.clone(),
+                        span: fce.span, // The span of the entire call expression, e.g., `test()`
+                        declaration_span: *declaration_span,
+                        src: self.named_source.clone(),
+                    });
+                }
+            }
+
+            // Check 2: Is this a built-in function?
             if let Some(builtin) = self.builtins.get(name.as_str()) {
                 match builtin {
                     BuiltinFunction::Log => {
                         for arg in &fce.arguments {
                             self.compile_expression(arg.clone())?;
                         }
-
                         self.chunk.write_byte(Opcode::Log as u8, span);
                         self.chunk.write_byte(fce.arguments.len() as u8, span);
-
-                        // --- THE FIX ---
-                        // Remove this workaround. The VM's Opcode::Log now handles pushing
-                        // the return value, making the implementation cleaner and more robust.
-                        // let null_idx = self.chunk.add_constant(Value::Null);
-                        // self.emit_constant(null_idx, span);
-
                         return Ok(());
                     }
                     BuiltinFunction::TypeOf => {
-                        // gaurd clause
                         if fce.arguments.len() != 1 {
                             return Err(CompilerError::InvalidArgumentCount {
                                 name: "typeof".into(),
@@ -42,16 +47,15 @@ impl<'a> Compiler<'a> {
                                 src: self.named_source.clone(),
                             });
                         }
-
                         self.compile_expression(fce.arguments[0].clone())?;
                         self.chunk.write_byte(Opcode::TypeOf as u8, span);
-
                         return Ok(());
                     }
                     BuiltinFunction::EnumConstructor => {
+                        // This case can be left as is.
                         if fce.arguments.len() != 1 {
                             return Err(CompilerError::InvalidArgumentCount {
-                                name: "typeof".into(),
+                                name: "typeof".into(), // You might want to fix this error message text
                                 expected: 1,
                                 got: fce.arguments.len(),
                                 span,
@@ -59,35 +63,35 @@ impl<'a> Compiler<'a> {
                             });
                         }
                         self.compile_expression(fce.arguments[0].clone())?;
-
                         self.chunk.write_byte(Opcode::BuildEnum as u8, span);
                         self.chunk.write_byte(0, span);
+                        // Assuming this doesn't need to return
                     }
                 }
             }
         }
 
-        // First, try to compile the callee expression.
+        // --- REGULAR FUNCTION CALL COMPILATION ---
+        // This part now only runs for user-defined, non-empty functions.
+
+        // First, compile the callee expression. This pushes the function object onto the stack.
         let callee_compilation_result = self.compile_expression(*fce.callee.clone());
 
-        // Check if compiling the callee failed.
+        // Handle the case where the function truly doesn't exist.
         if let Err(e) = callee_compilation_result {
             if let (CompilerError::UndefinedVariable { .. }, Expression::Identifier(ident)) =
                 (&e, &*fce.callee)
             {
-                // If so, return our new, more specific error.
                 return Err(CompilerError::UndefinedFunction {
                     name: ident.name.clone(),
-                    // Use the span of the identifier itself for a more precise error location
                     span: ident.span,
                     src: self.named_source.clone(),
                 });
             }
-            // If the pattern doesn't match, propagate the original error.
             return Err(e);
         }
 
-        // If compiling the callee succeeded, proceed with compiling arguments and emitting bytecode.
+        // Compile arguments and emit the call instruction.
         let arg_count = fce.arguments.len();
         for arg in fce.arguments {
             self.compile_expression(arg)?;

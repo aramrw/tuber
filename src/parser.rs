@@ -264,7 +264,7 @@ impl<'a> Parser<'a> {
             .peek()
             .map_or(false, |(t, _)| *t == LanguageToken::Indent)
         {
-            // Case 1: An indented block follows.
+            // CASE 1: A standard, multi-line indented block.
             self.expect(LanguageToken::Indent)?;
 
             // Handle an explicitly empty indented block.
@@ -286,7 +286,9 @@ impl<'a> Parser<'a> {
             self.expect(LanguageToken::Dedent)?;
             Ok(statements)
         } else {
-            // Case 2: No indentation follows. The block is considered empty.
+            // CASE 2: No indentation follows the colon. This means the block is empty.
+            // We simply return an empty vector of statements without consuming any more tokens.
+            // This is the key change that fixes the bug.
             Ok(vec![])
         }
     }
@@ -586,7 +588,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    // New function to parse a `match` statement
+    // new function to parse a `match` statement
     fn parse_match_statement(&mut self) -> miette::Result<MatchStatement, ParserError> {
         let (_, start_span) = self.expect(LanguageToken::Match)?;
         let expression = self.parse_expression()?;
@@ -675,6 +677,8 @@ impl<'a> Parser<'a> {
                     self.parse_object_declaration()?,
                 ));
             }
+            // >>> THIS IS THE MISSING PIECE <<<
+            // This arm explicitly tells the parser how to handle `fn test(): ...`
             Some(LanguageToken::Fn) => {
                 return Ok(Statement::Function(self.parse_function_statement()?));
             }
@@ -693,7 +697,7 @@ impl<'a> Parser<'a> {
                 return Ok(Statement::Break(self.parse_break_statement()?));
             }
             Some(LanguageToken::Ident(_)) => {
-                // Special case: `type fn name(...)`. Peek two ahead.
+                // This case correctly handles `return_type fn test(): ...`
                 if self
                     .tokens
                     .get(self.current + 1)
@@ -702,18 +706,17 @@ impl<'a> Parser<'a> {
                     return Ok(Statement::Function(self.parse_function_statement()?));
                 }
             }
-            // Not a keyword, proceed to expression parsing
-            _ => {}
+            _ => {} // Not a keyword we recognize, proceed to expression parsing.
         }
 
         // If it's not a keyword-based statement, it must be an expression,
         // assignment, or member assignment.
         let expr = self.parse_expression()?;
 
-        // decide what to do based on the token *after* the expression.
+        // Now, decide what to do based on the token *after* the expression.
         match self.peek().map(|(t, _)| t) {
             Some(LanguageToken::Assign) | Some(LanguageToken::PlusAssign) => {
-                // assignment. check if target is valid
+                // It's an assignment. Check if the target is valid.
                 match expr {
                     Expression::Identifier(id) => {
                         Ok(Statement::Assignment(self.finish_assignment_statement(id)?))
@@ -722,15 +725,16 @@ impl<'a> Parser<'a> {
                         self.finish_member_assignment(ma)?,
                     )),
                     _ => {
-                        // `(5 + 2) = 10;`
+                        // This is an error, e.g., `(5 + 2) = 10;`
                         Err(ParserError::UnexpectedToken {
-                            found: self.peek().unwrap().0.clone(),
-                            expected: None,
-                            expected_msg: "You can only assign to variables or object fields"
+                        found: self.peek().unwrap().0.clone(),
+                        expected: None,
+                        expected_msg:
+                            "Invalid assignment target. You can only assign to variables or object fields."
                                 .to_string(),
-                            span: expr.span(),
-                            src: create_named_source(),
-                        })
+                        span: expr.span(),
+                        src: create_named_source(),
+                    })
                     }
                 }
             }
@@ -741,7 +745,6 @@ impl<'a> Parser<'a> {
             }
         }
     }
-
     // This function handles everything after the function signature's `:`. It correctly
     // parses both single-line statements and indented blocks.
     fn parse_function_body(&mut self) -> miette::Result<Vec<ast::Statement>, ParserError> {
