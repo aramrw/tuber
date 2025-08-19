@@ -22,6 +22,28 @@ pub enum CompilerError {
         span: SourceSpan,
     },
 
+    #[error("Ambiguous enum variant '{name}'.")]
+    #[diagnostic(help(
+        "The compiler found multiple enums with a variant named '{name}'. Qualify it with the enum name, e.g., 'MyEnum::{name}'."
+    ))]
+    AmbiguousEnumVariant {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Ambiguous variant")]
+        span: SourceSpan,
+    },
+
+    #[error("Unknown enum variant '{name}'.")]
+    #[diagnostic(help("No enum in scope has a variant named '{name}'."))]
+    UnknownEnumVariant {
+        name: String,
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("Unknown variant")]
+        span: SourceSpan,
+    },
+
     #[error("Cannot call empty function '{name}'")]
     #[diagnostic(help(
         "Empty functions can only be declared, add to it's body to be able to call it"
@@ -209,6 +231,35 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    fn resolve_variant(
+        &self,
+        variant_name: &str,
+        span: SourceSpan,
+    ) -> miette::Result<(Arc<heap::EnumDefinition>, u8), CompilerError> {
+        let mut found_enums = Vec::new();
+        for enum_def in self.enum_definitions.values() {
+            if let Some(tag) = enum_def.variants.get(variant_name) {
+                found_enums.push((enum_def.clone(), *tag));
+            }
+        }
+
+        if found_enums.is_empty() {
+            Err(CompilerError::UnknownEnumVariant {
+                name: variant_name.to_string(),
+                span,
+                src: self.named_source.clone(),
+            })
+        } else if found_enums.len() > 1 {
+            Err(CompilerError::AmbiguousEnumVariant {
+                name: variant_name.to_string(),
+                span,
+                src: self.named_source.clone(),
+            })
+        } else {
+            Ok(found_enums.remove(0))
+        }
+    }
+
     /// A simple helper to infer the type name of a literal expression.
     /// This is a simplified form of type checking for constructor validation.
     fn infer_expression_type(&self, expr: &Expression) -> Option<&'static str> {
@@ -216,8 +267,8 @@ impl<'a> Compiler<'a> {
             Expression::NumLiteral(_) => Some("num"),
             Expression::StringLiteral(_) => Some("string"),
             Expression::BoolLiteral(_) => Some("bool"),
-            // We can't know the type of variables or function calls at this stage,
-            // so we return None. A full type-checker would handle this.
+            // we can't know the type of variables or function calls at this stage,
+            // so we return none. a full type-checker would handle this.
             _ => None,
         }
     }
@@ -302,7 +353,7 @@ impl<'a> Compiler<'a> {
         &mut self,
         func: FunctionDeclarationStatement,
     ) -> miette::Result<(), CompilerError> {
-         let name = func.name.name.clone();
+        let name = func.name.name.clone();
 
         //  check if the function is empty and not 'main'.
         if func.body.is_empty() && name != "main" {
@@ -738,15 +789,35 @@ impl<'a> Compiler<'a> {
         let mut end_jumps = vec![];
 
         for arm in stmt.arms {
-            let enum_def = self
-                .enum_definitions
-                .get(&arm.pattern.enum_name.name)
-                .unwrap();
-            let expected_tag = *enum_def
-                .variants
-                // --- FIX: get() now takes &String, not &str ---
-                .get(&arm.pattern.variant_name.name)
-                .unwrap();
+            let (_enum_def, expected_tag) = if let Some(enum_name_ident) = &arm.pattern.enum_name {
+                let enum_def = self
+                    .enum_definitions
+                    .get(&enum_name_ident.name)
+                    .ok_or_else(|| CompilerError::UndefinedVariable {
+                        name: enum_name_ident.name.clone(),
+                        span: enum_name_ident.span,
+                        src: self.named_source.clone(),
+                    })?
+                    .clone();
+
+                let tag = *enum_def
+                    .variants
+                    .get(&arm.pattern.variant_name.name)
+                    .ok_or_else(|| CompilerError::UnknownEnumVariant {
+                        name: arm.pattern.variant_name.name.clone(),
+                        span: arm.pattern.variant_name.span,
+                        src: self.named_source.clone(),
+                    })?;
+
+                (enum_def, tag)
+            } else {
+                // Shorthand case: ::Variant
+                let (def, tag) = self.resolve_variant(
+                    &arm.pattern.variant_name.name,
+                    arm.pattern.variant_name.span,
+                )?;
+                (def, tag)
+            };
 
             self.chunk.write_byte(Opcode::Dup as u8, arm.pattern.span);
             self.chunk
@@ -859,6 +930,16 @@ impl<'a> Compiler<'a> {
                 self.compile_expression(*index_expr.index)?;
                 // Finally, emit the opcode to perform the lookup
                 self.chunk.write_byte(Opcode::Index as u8, index_expr.span);
+            }
+            Expression::EnumShorthand(variant_ident) => {
+                let (_enum_def, tag) =
+                    self.resolve_variant(&variant_ident.name, variant_ident.span)?;
+
+                let null_idx = self.chunk.add_constant(Value::Null);
+                self.emit_constant(null_idx, variant_ident.span);
+                self.chunk
+                    .write_byte(Opcode::BuildEnum as u8, variant_ident.span);
+                self.chunk.write_byte(tag, variant_ident.span);
             }
             Expression::New(new_expr) => {
                 // --- Step 1: Find the object's definition ---

@@ -82,7 +82,7 @@ pub enum IndentationError {
     },
 }
 
-/// Processes the raw token stream to handle newlines and indentation.
+/// processes raw token stream to handle newlines and indentation.
 /// This function is responsible for inserting `Indent` and `Dedent` tokens.
 fn process_indentation(
     mut lexer: Peekable<SpannedIter<LanguageToken>>,
@@ -92,7 +92,7 @@ fn process_indentation(
     let mut processed_tokens = Vec::new();
     let mut indent_stack: Vec<usize> = vec![0];
     let mut line_has_tokens = false;
-    const TAB_WIDTH: usize = 4; // Define a standard width for tabs
+    const TAB_WIDTH: usize = 4; 
 
     while let Some((token_result, span)) = lexer.next() {
         let token = match token_result {
@@ -100,7 +100,7 @@ fn process_indentation(
             Err(_) => {
                 let src = NamedSource::new(file_name, source.to_string());
                 // Using InconsistentIndentation as a generic error for simplicity.
-                // You might want a more specific error for invalid tokens from Logos.
+                // want a more specific error for invalid tokens from Logos.
                 return Err(IndentationError::InconsistentIndentation {
                     src: src,
                     span: span.into(),
@@ -110,18 +110,17 @@ fn process_indentation(
 
         if token == LanguageToken::Newline {
             if line_has_tokens {
-                // --- THE FIX ---
-                // Before calculating the next indentation level, skip any
-                // subsequent blank lines. This prevents whitespace-only lines
-                // from generating spurious Indent/Dedent tokens.
+                // before calculating the next indentation level, skip any
+                // subsequent blank lines. this prevents whitespace-only lines
+                // from generating spurious indent/dedent tokens.
                 while let Some((Ok(LanguageToken::Newline), _)) = lexer.peek() {
-                    lexer.next(); // Consume the blank line's newline token
+                    // consume the blank line's newline token
+                    lexer.next();
                 }
-                // --- END FIX ---
 
                 let mut next_indent = 0;
-                // Now, `lexer.peek()` will see the first token of the next *non-empty*
-                // line, or None if we're at the end of the file.
+                // now, `lexer.peek()` will see the first token of the next *non-empty*
+                // line, or none if we're at the end of the file.
                 if let Some((_, next_span)) = lexer.peek() {
                     let offset = next_span.start;
                     let line_start_offset = source[..offset].rfind('\n').map_or(0, |i| i + 1);

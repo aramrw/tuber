@@ -47,7 +47,6 @@ pub enum Opcode {
     SetField,
 }
 
-// And this is the struct we let rustc optimize.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EnumInstance {
     // A simple, small integer to identify which variant this is.

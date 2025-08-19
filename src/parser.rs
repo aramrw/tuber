@@ -614,20 +614,41 @@ impl<'a> Parser<'a> {
 
     // New helper to parse a single arm like `Result::Ok(msg): ...`
     fn parse_match_arm(&mut self) -> miette::Result<MatchArm, ParserError> {
-        // Parse the pattern (e.g., `Result::Ok(msg)`)
-        let (enum_name_tok, enum_name_span) = self.expect_identifier()?;
-        let enum_name = Identifier {
-            name: enum_name_tok.try_into_string().unwrap(),
-            span: enum_name_span,
-        };
-        self.expect(LanguageToken::DoubleColon)?;
-        let (variant_name_tok, variant_name_span) = self.expect_identifier()?;
-        let variant_name = Identifier {
-            name: variant_name_tok.try_into_string().unwrap(),
-            span: variant_name_span,
-        };
+        let enum_name: Option<Identifier>;
+        let variant_name: Identifier;
+        let start_span: SourceSpan;
 
-        let mut end_span = variant_name_span;
+        if self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::DoubleColon)
+        {
+            // Case: ::Variant(binding)
+            let (_, colon_span) = self.expect(LanguageToken::DoubleColon)?;
+            start_span = colon_span;
+            enum_name = None;
+
+            let (variant_name_tok, variant_name_span) = self.expect_identifier()?;
+            variant_name = Identifier {
+                name: variant_name_tok.try_into_string().unwrap(),
+                span: variant_name_span,
+            };
+        } else {
+            // Case: Enum::Variant(binding)
+            let (enum_name_tok, enum_name_span) = self.expect_identifier()?;
+            start_span = enum_name_span;
+            enum_name = Some(Identifier {
+                name: enum_name_tok.try_into_string().unwrap(),
+                span: enum_name_span,
+            });
+            self.expect(LanguageToken::DoubleColon)?;
+            let (variant_name_tok, variant_name_span) = self.expect_identifier()?;
+            variant_name = Identifier {
+                name: variant_name_tok.try_into_string().unwrap(),
+                span: variant_name_span,
+            };
+        }
+
+        let mut end_span = variant_name.span;
         let binding = if self
             .peek()
             .map_or(false, |(t, _)| *t == LanguageToken::LeftParenthesis)
@@ -645,7 +666,7 @@ impl<'a> Parser<'a> {
             None
         };
 
-        let pattern_span = combine_spans(enum_name_span, end_span);
+        let pattern_span = combine_spans(start_span, end_span);
         let pattern = MatchPattern {
             enum_name,
             variant_name,
@@ -1276,6 +1297,25 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_primary_expression(&mut self) -> miette::Result<Expression, ParserError> {
+        // This new block handles `::variant`
+        if self
+            .peek()
+            .map_or(false, |(t, _)| *t == LanguageToken::DoubleColon)
+        {
+            let (_, start_span) = self.expect(LanguageToken::DoubleColon)?;
+            let (variant_tok, variant_span) = self.expect_identifier()?;
+            let full_span = combine_spans(start_span, variant_span);
+            let name = match variant_tok {
+                LanguageToken::Ident(s) => s,
+                _ => unreachable!(),
+            };
+            let ident = Identifier {
+                name,
+                span: full_span,
+            };
+            return Ok(Expression::EnumShorthand(ident));
+        }
+
         let span_before_advance = self.current_span();
         let cur = self
             .advance()
@@ -1289,7 +1329,6 @@ impl<'a> Parser<'a> {
         match tok {
             LanguageToken::Num(n) => Ok(Expression::NumLiteral(NumLiteral { value: n, span })),
             LanguageToken::Ident(s) => {
-                // NEW: Check if this is an object instantiation
                 if self
                     .peek()
                     .map_or(false, |(t, _)| *t == LanguageToken::LeftBrace)
@@ -1311,9 +1350,6 @@ impl<'a> Parser<'a> {
                 span,
             })),
             LanguageToken::LeftBracket => {
-                // We have to "put back" the token we just consumed
-                // because the helper function expects to consume it.
-                // A slightly better design would have this function peek first.
                 self.current -= 1;
                 ast::VectorLiteral::parse(self)
             }

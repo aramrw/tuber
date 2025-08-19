@@ -10,6 +10,45 @@ pub struct Program {
     pub statements: Vec<Statement>,
 }
 
+#[derive(Debug, PartialEq, Clone)]
+pub enum Expression {
+    Binary(BinaryExpression),
+    Identifier(Identifier),
+    NumLiteral(NumLiteral),
+    StringLiteral(StringLiteral),
+    FunctionCall(FunctionCallExpression),
+    Grouped(GroupedExpression),
+    BoolLiteral(BoolLiteral),
+    Unary(UnaryExpression),
+    Index(IndexExpression),
+    Vector(VectorLiteral),
+    Path(PathExpression),
+    New(NewExpression),
+    MemberAccess(MemberAccessExpression),
+    EnumShorthand(Identifier),
+}
+
+impl Expression {
+    pub fn span(&self) -> SourceSpan {
+        match self {
+            Expression::Binary(b) => b.span,
+            Expression::Identifier(id) => id.span,
+            Expression::NumLiteral(n) => n.span,
+            Expression::StringLiteral(s) => s.span,
+            Expression::FunctionCall(fc) => fc.span,
+            Expression::Grouped(g) => g.span,
+            Expression::BoolLiteral(b) => b.span,
+            Expression::Unary(u) => u.span,
+            Expression::Index(i) => i.span,
+            Expression::Vector(a) => a.span,
+            Expression::Path(p) => p.span,
+            Expression::New(n) => n.span,
+            Expression::MemberAccess(m) => m.span,
+            Expression::EnumShorthand(id) => id.span,
+        }
+    }
+}
+
 // We need a new struct for parameters that include types
 #[derive(Debug, PartialEq, Clone)]
 pub struct Parameter {
@@ -172,9 +211,10 @@ pub struct BlockStatement {
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct MatchPattern {
-    pub enum_name: Identifier,
+    pub enum_name: Option<Identifier>,
     pub variant_name: Identifier,
-    pub binding: Option<Identifier>, // The variable to bind the payload to, e.g., `message`
+    // variable to bind the payload to, e.g., `message`
+    pub binding: Option<Identifier>,
     pub span: SourceSpan,
 }
 
@@ -337,42 +377,5 @@ impl VectorLiteral {
         let span = combine_spans(start_bracket, end_bracket);
 
         Ok(Expression::Vector(VectorLiteral { elements, span }))
-    }
-}
-
-#[derive(Debug, PartialEq, Clone)]
-pub enum Expression {
-    Binary(BinaryExpression),
-    Identifier(Identifier),
-    NumLiteral(NumLiteral),
-    StringLiteral(StringLiteral),
-    FunctionCall(FunctionCallExpression),
-    Grouped(GroupedExpression),
-    BoolLiteral(BoolLiteral),
-    Unary(UnaryExpression),
-    Index(IndexExpression),
-    Vector(VectorLiteral),
-    Path(PathExpression),
-    New(NewExpression),
-    MemberAccess(MemberAccessExpression),
-}
-
-impl Expression {
-    pub fn span(&self) -> SourceSpan {
-        match self {
-            Expression::Binary(b) => b.span,
-            Expression::Identifier(id) => id.span,
-            Expression::NumLiteral(n) => n.span,
-            Expression::StringLiteral(s) => s.span,
-            Expression::FunctionCall(fc) => fc.span,
-            Expression::Grouped(g) => g.span,
-            Expression::BoolLiteral(b) => b.span,
-            Expression::Unary(u) => u.span,
-            Expression::Index(i) => i.span,
-            Expression::Vector(a) => a.span,
-            Expression::Path(p) => p.span,
-            Expression::New(n) => n.span,
-            Expression::MemberAccess(m) => m.span,
-        }
     }
 }

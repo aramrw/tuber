@@ -1,4 +1,11 @@
-fn test():
+enum food:
+	apple,
+	pear,
 
 fn main():
-    test();
+	let test = ::apple;	
+
+	// match test ?
+	//	::apple: eat();
+	//	::pear: 
+	// _ => // 
