@@ -2,15 +2,16 @@
 
 enum color:
 	red,
-	white("#fff")
+	white(string),
 
 fn main():
 	let chars = ["test"];
 	log(chars);
 
-	let RED = ::color;
+	let WHITE = color::white;
 
-	match item ?
-		white(hex): log("{}", hex),
-	_: 
-		log("unknown color"),
+	match WHITE ?
+		white(hex): 
+			log("{}", hex);
+		_: 
+			log("unknown color");

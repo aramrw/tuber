@@ -1,5 +1,12 @@
+use std::sync::Arc;
+
+use rapidhash::fast::RapidHashMap as HashMap;
+
 use crate::{
-    ast::{Expression, FunctionCallExpression, Identifier}, compiler::compile::{BuiltinFunction, Compiler, CompilerError, Global}, Opcode
+    Opcode,
+    ast::{Expression, FunctionCallExpression, Identifier},
+    compiler::compile::{BuiltinFunction, Compiler, CompilerError, Global},
+    heap::EnumDefinition,
 };
 
 impl<'a> Compiler<'a> {
@@ -8,6 +15,46 @@ impl<'a> Compiler<'a> {
         fce: FunctionCallExpression,
     ) -> miette::Result<(), CompilerError> {
         let span = fce.span;
+
+        // --- START NEW LOGIC: Check for Enum Construction ---
+        if let Expression::Path(path) = &*fce.callee {
+            // TODO: BAD PERFORMANCE: clones the hashamp 
+            // that means each function call will need to clone every enum definition in the
+            // compilers scope. 
+            let enum_definitions: HashMap<String, Arc<EnumDefinition>> =
+                self.enum_definitions.clone();
+            let Some(enum_def) = enum_definitions.get(&path.base.name) else {
+                panic!("could not get base name unimplemented");
+            };
+
+            if let Some(tag) = enum_def.variants.get(&path.member.name) {
+                // This is a valid enum constructor call, e.g., `color::white(...)`
+
+                // For now, we'll assume variants take 0 or 1 arguments.
+                // A more robust implementation would check this against the enum definition.
+                if fce.arguments.len() != 1 {
+                    // You could create a more specific error for this later.
+                    return Err(CompilerError::InvalidArgumentCount {
+                        name: format!("{}::{}", path.base.name, path.member.name),
+                        expected: 1,
+                        got: fce.arguments.len(),
+                        span: fce.span,
+                        src: self.named_source.clone(),
+                    });
+                }
+
+                // 1. Compile the argument first. This places the payload on the stack.
+                self.compile_expression(fce.arguments[0].clone())?;
+
+                // 2. Emit the opcode to build the enum.
+                self.chunk.write_byte(Opcode::BuildEnum as u8, span);
+                self.chunk.write_byte(*tag, span); // Write the variant's tag.
+
+                // 3. We're done; bypass all other function call logic.
+                return Ok(());
+            }
+        }
+        // --- END NEW LOGIC ---
 
         // --- NEW LOGIC: Check for empty and built-in functions FIRST ---
         if let Expression::Identifier(ident) = &*fce.callee {
