@@ -4,10 +4,5 @@ enum color:
    red,
    white(string),
 
-impl color:
-	fn red():
-		-> color::red;
-
 fn main():
-	let var = color::red();
-	log(var);
+		

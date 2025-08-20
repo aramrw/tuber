@@ -174,7 +174,7 @@ pub struct Local {
 #[derive(Clone, Copy, Debug)]
 pub enum SymbolLocation {
     Global,
-    Local(usize), // The stack slot for the local variable.
+    Local(usize), 
 }
 
 #[derive(Debug, Clone, Copy)]
