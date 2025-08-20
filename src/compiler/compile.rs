@@ -184,7 +184,7 @@ pub enum BuiltinFunction {
     EnumConstructor,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Copy)]
 pub enum Global {
     Variable { mutable: bool },
     // Store the span of the function declaration for rich error messages.
@@ -692,22 +692,7 @@ impl<'a> Compiler<'a> {
                 self.define_variable(&decl.name, false);
             }
             Statement::MemberAssignment(assign) => {
-                // 1. Compile the object whose field is being set.
-                self.compile_expression(*assign.object)?;
-                // 2. Compile the value to be assigned.
-                self.compile_expression(assign.value)?;
-
-                // 3. Add the field name as a string constant.
-                let field_name_obj = heap::Object::String(assign.member.name);
-                let field_name_idx = self.heap.add_object(field_name_obj);
-                let const_idx = self.chunk.add_constant(Value::Object(field_name_idx));
-
-                // 4. Emit the SetField opcode.
-                self.chunk.write_byte(Opcode::SetField as u8, assign.span);
-                self.chunk.write_byte(const_idx as u8, assign.span);
-
-                // 5. Assignment is a statement, so pop the result.
-                self.chunk.write_byte(Opcode::Pop as u8, assign.span);
+                self.member_assignment(assign)?;
             }
             // call the fn from "./statements/assignment.rs";
             Statement::Assignment(assign) => self.assignment_statement(assign)?,
@@ -1009,30 +994,6 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    pub fn emit_set_op_for_location(
-        &mut self,
-        location: SymbolLocation,
-        name: String,
-        span: SourceSpan,
-    ) {
-        match location {
-            SymbolLocation::Local(slot) => {
-                self.emit_byte_or_u16_opcode(Opcode::SetLocal, Opcode::SetLocal16, slot, span);
-            }
-            SymbolLocation::Global => {
-                // --- FIX ---
-                let name_obj = crate::heap::Object::String(name);
-                let obj_idx = self.heap.add_object(name_obj);
-                let name_idx = self.chunk.add_constant(Value::Object(obj_idx));
-                self.emit_byte_or_u16_opcode(
-                    Opcode::SetGlobal,
-                    Opcode::SetGlobal16,
-                    name_idx,
-                    span,
-                );
-            }
-        }
-    }
 
     pub fn compile_expression(
         &mut self,
@@ -1340,7 +1301,7 @@ impl<'a> Compiler<'a> {
         self.emit_byte_or_u16_opcode(Opcode::Constant, Opcode::Constant16, idx, span);
     }
 
-    fn emit_byte_or_u16_opcode(
+    pub fn emit_byte_or_u16_opcode(
         &mut self,
         opcode_byte: Opcode,
         opcode_u16: Opcode,

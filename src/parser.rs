@@ -822,10 +822,10 @@ impl<'a> Parser<'a> {
     }
     // This function handles everything after the function signature's `:`. It correctly
     // parses both single-line statements and indented blocks.
-    fn parse_function_body(&mut self) -> miette::Result<Vec<ast::Statement>, ParserError> {
-        self.expect(LanguageToken::Colon)?;
-        self.parse_block() // Just delegate to the robust block parser.
-    }
+    // fn parse_function_body(&mut self) -> miette::Result<Vec<ast::Statement>, ParserError> {
+    //     self.expect(LanguageToken::Colon)?;
+    //     self.parse_block() // Just delegate to the robust block parser.
+    // }
 
     // This function handles the `(...)` part of a function signature, including
     // parsing the name and type for each parameter.
