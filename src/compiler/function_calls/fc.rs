@@ -4,7 +4,7 @@ use rapidhash::fast::RapidHashMap as HashMap;
 
 use crate::{
     Opcode,
-    ast::{Expression, FunctionCallExpression, Identifier},
+    ast::{Expression, FunctionCallExpression},
     compiler::compile::{BuiltinFunction, Compiler, CompilerError, Global},
     heap::EnumDefinition,
 };
