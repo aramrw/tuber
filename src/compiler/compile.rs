@@ -162,19 +162,19 @@ pub struct ObjectDefinition {
 #[derive(Clone, Debug)]
 pub struct Local {
     /// The name of the variable.
-    name: String,
-    _type: Option<Type>,
+    pub name: String,
+    pub _type: Option<Type>,
     /// The scope depth at which the variable was declared.
-    depth: Option<usize>,
+    pub depth: Option<usize>,
     /// Is the variable mutable?
-    mutable: bool,
+    pub mutable: bool,
 }
 
 /// Describes where a symbol was found.
 #[derive(Clone, Copy, Debug)]
 pub enum SymbolLocation {
     Global,
-    Local(usize), 
+    Local(usize),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -232,7 +232,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn resolve_expression_type(&self, expression: &Expression) -> Option<Type> {
+    pub fn resolve_expression_type(&self, expression: &Expression) -> Option<Type> {
         match expression {
             Expression::Identifier(id) => {
                 // Search locals from innermost to outermost scope.
@@ -267,7 +267,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn resolve_variant(
+    pub fn resolve_variant(
         &self,
         variant_name: &str,
         span: SourceSpan,
@@ -447,281 +447,8 @@ impl<'a> Compiler<'a> {
         None
     }
 
-    pub fn compile_statement(&mut self, statement: Statement) -> miette::Result<(), CompilerError> {
-        if matches!(CLI.debug_lvl, Some(DebugLvl::Verbose)) {
-            println!(
-                "\n[Compiler] Compiling statement: {:?}\n  - Scope Depth: {}\n  - Locals Before: {:?}",
-                statement, self.scope_depth, self.locals
-            );
-        }
 
-        self.last_span = statement.span();
-        match statement {
-            Statement::Function(func) => {
-                // Compile the function body and create a function object.
-                self.compile_function_statement(func)?;
-            }
-            Statement::Block(block_stmt) => {
-                self.begin_scope();
-                let span = block_stmt.span;
-                for s in block_stmt.statements {
-                    self.compile_statement(s)?;
-                }
-                self.end_scope(span);
-            }
-            Statement::Impl(impl_stmt) => {
-                // <--- ADD THIS ENTIRE MATCH ARM
-                let type_name = impl_stmt.name.name;
-                for mut method in impl_stmt.methods {
-                    // Mangle the name: `len` becomes `Vector::len`
-                    let mangled_name = format!("{}::{}", type_name, method.name.name);
-                    method.name.name = mangled_name;
-
-                    // Now compile it like a regular function statement
-                    self.compile_function_statement(method)?;
-                }
-            }
-            Statement::EnumDeclaration(decl) => self.compile_enum_declaration(decl)?,
-            Statement::Match(match_stmt) => self.compile_match_statement(match_stmt)?,
-            Statement::Let(ls) => {
-                // 1. Determine the variable's type.
-                let type_info = if let Some(type_ann) = ls.type_annotation {
-                    // Priority 1: Use the explicit type annotation if it exists.
-                    Some(type_ann)
-                } else {
-                    // Priority 2: Infer the type from the value being assigned.
-                    self.resolve_expression_type(&ls.value)
-                };
-
-                // 2. Compile the expression to place its value on the stack.
-                self.compile_expression(ls.value)?;
-
-                // 3. Add the variable to the current scope's metadata, including its type.
-                if self.scope_depth > 0 {
-                    // First check for redeclaration in the same scope.
-                    if self.locals.iter().rev().any(|l| {
-                        l.depth.is_some()
-                            && l.depth.unwrap() == self.scope_depth
-                            && l.name == ls.name.name
-                    }) {
-                        return Err(CompilerError::VariableAlreadyDeclared {
-                            name: ls.name.name,
-                            span: ls.name.span,
-                            src: self.named_source.clone(),
-                        });
-                    }
-                    // Add the new local with its type information.
-                    self.locals.push(Local {
-                        name: ls.name.name.clone(),
-                        _type: type_info,
-                        depth: Some(self.scope_depth),
-                        mutable: ls.mutable,
-                    });
-                } else {
-                    // Global variable logic remains the same, but you could add type info here too.
-                    if !self.globals.read().contains_key(&ls.name.name) {
-                        self.globals.write().insert(
-                            ls.name.name.clone(),
-                            Global::Variable {
-                                mutable: ls.mutable,
-                            },
-                        );
-                    } else {
-                        return Err(CompilerError::VariableAlreadyDeclared {
-                            name: ls.name.name,
-                            span: ls.name.span,
-                            src: self.named_source.clone(),
-                        });
-                    }
-                }
-
-                // 4. For globals, emit the instruction to define it. (This is a no-op for locals).
-                self.define_variable(&ls.name, ls.mutable);
-            }
-            Statement::ObjectDeclaration(decl) => {
-                // --- NEW LOGIC: Store the object's structure ---
-                let mut fields = Vec::with_capacity(decl.fields.len());
-                for field in decl.fields {
-                    // We assume type is an Identifier for now, which is correct for your AST
-                    let Type::Identifier(type_ident) = field.type_annotation;
-                    fields.push((field.name.name, type_ident.name));
-                }
-                let definition = ObjectDefinition {
-                    name: decl.name.name.clone(),
-                    fields,
-                };
-                self.object_definitions
-                    .insert(decl.name.name.clone(), Arc::new(definition));
-                // --- END NEW LOGIC ---
-
-                // Register the class name in the compiler's static globals map.
-                // This is crucial for the compiler to find the class during static analysis.
-                if self.globals.read().contains_key(&decl.name.name) {
-                    return Err(CompilerError::VariableAlreadyDeclared {
-                        name: decl.name.name.clone(),
-                        span: decl.name.span,
-                        src: self.named_source.clone(),
-                    });
-                }
-                self.globals.write().insert(
-                    decl.name.name.clone(),
-                    // classes are immutable
-                    Global::Variable { mutable: false },
-                );
-
-                // 1. Create a runtime representation of the class.
-                let class_obj = heap::Object::Class(heap::ObjectClass {
-                    name: decl.name.name.clone(),
-                });
-                // 2. Add it to the heap and get its index.
-                let obj_idx = self.heap.add_object(class_obj);
-                // 3. Add that index to the constant pool.
-                let const_idx = self.chunk.add_constant(Value::Object(obj_idx));
-                // 4. Emit code to load the constant...
-                self.emit_constant(const_idx, decl.span);
-                // 5. ...and define it as a global variable.
-                self.define_variable(&decl.name, false);
-            }
-            Statement::MemberAssignment(assign) => {
-                self.member_assignment(assign)?;
-            }
-            // call the fn from "./statements/assignment.rs";
-            Statement::Assignment(assign) => self.assignment_statement(assign)?,
-            Statement::If(if_stmt) => {
-                let span = if_stmt.span;
-                self.compile_expression(if_stmt.condition)?;
-                let then_jump = self.emit_jump(Opcode::JumpIfFalse, span);
-
-                // Compile then branch in a new scope
-                self.begin_scope();
-                for s in if_stmt.then_branch {
-                    self.compile_statement(s)?;
-                }
-                self.end_scope(span);
-
-                let else_jump = if if_stmt.else_branch.is_some() {
-                    self.emit_jump(Opcode::Jump, span)
-                } else {
-                    0 // Placeholder, will not be used if no else branch
-                };
-
-                self.patch_jump(then_jump);
-
-                if let Some(else_branch) = if_stmt.else_branch {
-                    // Compile else branch in a new scope
-                    self.begin_scope();
-                    for s in else_branch {
-                        self.compile_statement(s)?;
-                    }
-                    self.end_scope(span);
-                    self.patch_jump(else_jump);
-                }
-            }
-            Statement::While(while_stmt) => {
-                let loop_start = self.chunk.code.len();
-                let span = while_stmt.span;
-                self.compile_expression(while_stmt.condition)?;
-                let exit_jump = self.emit_jump(Opcode::JumpIfFalse, span);
-
-                // Compile body in a new scope
-                self.begin_scope();
-                self.break_points.push(Vec::new());
-
-                let body_len = while_stmt.body.len();
-                for (i, s) in while_stmt.body.into_iter().enumerate() {
-                    // If this is the last statement AND it's an expression,
-                    // compile it without the trailing Pop.
-                    if i == body_len - 1 {
-                        if let Statement::Expression(expr) = s {
-                            self.compile_expression(expr)?;
-                        } else {
-                            // Not an expression, so compile as a normal statement.
-                            self.compile_statement(s)?;
-                        }
-                    } else {
-                        // Not the last statement, compile normally.
-                        self.compile_statement(s)?;
-                    }
-                }
-
-                self.end_scope(span);
-
-                self.chunk.write_byte(Opcode::Jump as u8, span);
-                self.chunk.write_u16(loop_start as u16, span); // Jump back to the condition
-
-                self.patch_jump(exit_jump);
-
-                if let Some(points) = self.break_points.pop() {
-                    for point in points {
-                        self.patch_jump(point);
-                    }
-                }
-            }
-            Statement::Loop(loop_stmt) => {
-                let loop_start = self.chunk.code.len();
-                let span = loop_stmt.span;
-
-                self.begin_scope();
-                self.break_points.push(Vec::new());
-                for s in loop_stmt.body {
-                    self.compile_statement(s)?;
-                }
-                self.end_scope(span);
-
-                self.chunk.write_byte(Opcode::Jump as u8, span);
-                self.chunk.write_u16(loop_start as u16, span); // Jump back to the beginning of the loop
-
-                if let Some(points) = self.break_points.pop() {
-                    for point in points {
-                        self.patch_jump(point);
-                    }
-                }
-            }
-
-            Statement::Expression(expr) => {
-                // get before moving
-                let span = expr.span();
-                self.compile_expression(expr)?;
-                // expression used as a statement has its value discarded
-                // pop it to keep the stack clean
-                self.chunk.write_byte(Opcode::Pop as u8, span);
-            }
-            Statement::Break(bs) => {
-                if self.break_points.is_empty() {
-                    return Err(CompilerError::BreakOutsideLoop {
-                        span: bs.span,
-                        src: self.named_source.clone(),
-                    });
-                }
-                let break_jump_location = self.emit_jump(Opcode::Jump, bs.span);
-                self.break_points
-                    .last_mut()
-                    .unwrap()
-                    .push(break_jump_location);
-            }
-            Statement::Return(ret) => {
-                let span = ret.span;
-                if let Some(v) = ret.value {
-                    // e// println! (
-                    //     "Before compiling return expression. Current locals: {locals:?}",
-                    //     locals = self.locals
-                    // );
-                    self.compile_expression(v)?;
-                    // e// println! (
-                    //     "After compiling return expression. Current locals: {locals:?}",
-                    //     locals = self.locals
-                    // );
-                } else {
-                    let null_idx = self.chunk.add_constant(Value::Null);
-                    self.emit_constant(null_idx, span);
-                }
-                self.chunk.write_byte(Opcode::Return as u8, span);
-            }
-        }
-        Ok(())
-    }
-
-    fn compile_enum_declaration(
+    pub fn compile_enum_declaration(
         &mut self,
         decl: EnumDeclarationStatement,
     ) -> miette::Result<(), CompilerError> {
@@ -746,108 +473,6 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
-    fn compile_match_statement(
-        &mut self,
-        stmt: MatchStatement,
-    ) -> miette::Result<(), CompilerError> {
-        self.compile_expression(stmt.expression)?;
-        let mut end_jumps = vec![];
-
-        // --- START: MODIFICATION ---
-        // Keep track of whether we've seen a wildcard to handle non-exhaustive matches.
-        let mut has_wildcard = false;
-        // --- END: MODIFICATION ---
-
-        for arm in stmt.arms {
-            match arm.pattern.kind {
-                MatchPatternKind::Variant {
-                    ref enum_name,
-                    ref variant_name,
-                    ref binding,
-                } => {
-                    let (_enum_def, expected_tag) = if let Some(en) = enum_name {
-                        let definition = self.enum_definitions.get(&en.name).ok_or_else(|| {
-                            CompilerError::UndefinedVariable {
-                                name: en.name.clone(),
-                                span: en.span,
-                                src: self.named_source.clone(),
-                            }
-                        })?;
-                        let tag = definition.variants.get(&variant_name.name).ok_or_else(|| {
-                            CompilerError::UnknownEnumVariant {
-                                name: variant_name.name.clone(),
-                                span: variant_name.span,
-                                src: self.named_source.clone(),
-                            }
-                        })?;
-                        (definition.clone(), *tag)
-                    } else {
-                        self.resolve_variant(&variant_name.name, variant_name.span)?
-                    };
-
-                    // This logic remains the same
-                    self.chunk.write_byte(Opcode::Dup as u8, arm.pattern.span);
-                    self.chunk
-                        .write_byte(Opcode::GetEnumTag as u8, arm.pattern.span);
-                    let tag_idx = self.chunk.add_constant(Value::Float(expected_tag as f64));
-                    self.emit_constant(tag_idx, arm.pattern.span);
-                    self.chunk.write_byte(Opcode::Equal as u8, arm.pattern.span);
-
-                    let jump_if_not_match = self.emit_jump(Opcode::JumpIfFalse, arm.pattern.span);
-                    self.chunk.write_byte(Opcode::Pop as u8, arm.pattern.span);
-
-                    self.begin_scope();
-                    if let Some(bind) = binding {
-                        self.chunk
-                            .write_byte(Opcode::GetEnumPayload as u8, bind.span);
-                        self.add_local(bind.name.clone(), bind.span, false, None)?;
-                    } else {
-                        self.chunk.write_byte(Opcode::Pop as u8, arm.pattern.span);
-                    }
-
-                    for statement in arm.body {
-                        self.compile_statement(statement)?;
-                    }
-                    self.end_scope(arm.span);
-                    end_jumps.push(self.emit_jump(Opcode::Jump, arm.span));
-                    self.patch_jump(jump_if_not_match);
-                    // We pop here because if the tag didn't match, the duplicated value
-                    // is still on the stack.
-                    self.chunk.write_byte(Opcode::Pop as u8, arm.pattern.span);
-                }
-                MatchPatternKind::Wildcard => {
-                    // --- START: NEW WILDCARD LOGIC ---
-                    has_wildcard = true;
-
-                    // The wildcard matches anything, so we just pop the value
-                    // being matched and execute the body.
-                    self.chunk.write_byte(Opcode::Pop as u8, arm.span);
-
-                    self.begin_scope();
-                    for statement in arm.body {
-                        self.compile_statement(statement)?;
-                    }
-                    self.end_scope(arm.span);
-                    // A wildcard arm doesn't need to jump to the end because it's always last.
-                    // But if we add error checking for it not being last, we'd add a jump here.
-                    // --- END: NEW WILDCARD LOGIC ---
-                }
-            }
-        }
-
-        // --- START: MODIFICATION ---
-        // If no wildcard was found, the match might not be exhaustive.
-        // Pop the original value off the stack if no arms were matched.
-        if !has_wildcard {
-            self.chunk.write_byte(Opcode::Pop as u8, stmt.span);
-        }
-        // --- END: MODIFICATION ---
-
-        for jump in end_jumps {
-            self.patch_jump(jump);
-        }
-        Ok(())
-    }
 
     pub fn define_variable(&mut self, name: &Identifier, _mutable: bool) {
         if self.scope_depth > 0 {
@@ -884,7 +509,6 @@ impl<'a> Compiler<'a> {
             }
         }
     }
-
 
     pub fn compile_expression(
         &mut self,
@@ -1208,13 +832,13 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn emit_jump(&mut self, opcode: Opcode, span: SourceSpan) -> usize {
+    pub fn emit_jump(&mut self, opcode: Opcode, span: SourceSpan) -> usize {
         self.chunk.write_byte(opcode as u8, span);
         self.chunk.write_u16(0, span); // Placeholder for the jump offset
         self.chunk.code.len() - 2 // Return the location of the placeholder
     }
 
-    fn patch_jump(&mut self, jump_location: usize) {
+    pub fn patch_jump(&mut self, jump_location: usize) {
         let jump_target = self.chunk.code.len();
         self.chunk.code[jump_location] = (jump_target >> 8) as u8;
         self.chunk.code[jump_location + 1] = (jump_target & 0xFF) as u8;
