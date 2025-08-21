@@ -1,10 +1,34 @@
 use crate::{
     Compiler, Opcode,
-    ast::{IfStatement, Statement, WhileStatement},
+    ast::{IfStatement, LoopStatement, Statement, WhileStatement},
     compiler::compile::CompilerError,
 };
 
 impl<'a> Compiler<'a> {
+    pub fn compile_loop_statement(
+        &mut self,
+        loop_stmt: LoopStatement,
+    ) -> miette::Result<(), CompilerError> {
+        let loop_start = self.chunk.code.len();
+        let span = loop_stmt.span;
+
+        self.begin_scope();
+        self.break_points.push(Vec::new());
+        for s in loop_stmt.body {
+            self.compile_statement(s)?;
+        }
+        self.end_scope(span);
+
+        self.chunk.write_byte(Opcode::Jump as u8, span);
+        self.chunk.write_u16(loop_start as u16, span);
+
+        if let Some(points) = self.break_points.pop() {
+            for point in points {
+                self.patch_jump(point);
+            }
+        }
+        Ok(())
+    }
     pub fn compile_while_statement(
         &mut self,
         while_stmt: WhileStatement,

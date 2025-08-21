@@ -53,28 +53,8 @@ impl<'a> Compiler<'a> {
             // call the fn from "./statements/assignment.rs";
             Statement::Assignment(assign) => self.assignment_statement(assign)?,
             Statement::If(if_stmt) => self.compile_if_statement(if_stmt)?,
-            Statement::While(while_stmt) => {}
-            Statement::Loop(loop_stmt) => {
-                let loop_start = self.chunk.code.len();
-                let span = loop_stmt.span;
-
-                self.begin_scope();
-                self.break_points.push(Vec::new());
-                for s in loop_stmt.body {
-                    self.compile_statement(s)?;
-                }
-                self.end_scope(span);
-
-                self.chunk.write_byte(Opcode::Jump as u8, span);
-                self.chunk.write_u16(loop_start as u16, span); // Jump back to the beginning of the loop
-
-                if let Some(points) = self.break_points.pop() {
-                    for point in points {
-                        self.patch_jump(point);
-                    }
-                }
-            }
-
+            Statement::While(while_stmt) => self.compile_while_statement(while_stmt)?,
+            Statement::Loop(loop_stmt) => self.compile_loop_statement(loop_stmt)?,
             Statement::Expression(expr) => {
                 // get before moving
                 let span = expr.span();
@@ -98,19 +78,12 @@ impl<'a> Compiler<'a> {
             }
             Statement::Return(ret) => {
                 let span = ret.span;
-                if let Some(v) = ret.value {
-                    // e// println! (
-                    //     "Before compiling return expression. Current locals: {locals:?}",
-                    //     locals = self.locals
-                    // );
-                    self.compile_expression(v)?;
-                    // e// println! (
-                    //     "After compiling return expression. Current locals: {locals:?}",
-                    //     locals = self.locals
-                    // );
-                } else {
-                    let null_idx = self.chunk.add_constant(Value::Null);
-                    self.emit_constant(null_idx, span);
+                match ret.value {
+                    Some(v) => self.compile_expression(v)?,
+                    None => {
+                        let null_idx = self.chunk.add_constant(Value::Null);
+                        self.emit_constant(null_idx, span);
+                    }
                 }
                 self.chunk.write_byte(Opcode::Return as u8, span);
             }
