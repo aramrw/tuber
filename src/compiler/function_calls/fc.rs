@@ -1,5 +1,4 @@
 use std::sync::Arc;
-
 use rapidhash::fast::RapidHashMap as HashMap;
 
 use crate::{
@@ -19,7 +18,8 @@ impl<'a> Compiler<'a> {
         // --- START NEW LOGIC: Check for Enum Construction ---
         if let Expression::Path(path) = &*fce.callee {
             // TODO: BAD PERFORMANCE: clones the hashamp 
-            // that means each function call will need to clone every enum definition in the
+            // that means each function call will need to 
+            // clone every enum definition in the
             // compilers scope. 
             let enum_definitions: HashMap<String, Arc<EnumDefinition>> =
                 self.enum_definitions.clone();
