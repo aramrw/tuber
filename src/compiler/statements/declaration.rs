@@ -1,14 +1,9 @@
 use std::sync::Arc;
 
-use miette::SourceSpan;
-
 use crate::{
-    Opcode, Value,
-    ast::{
-        AssignmentOperator, AssignmentStatement, LetStatement, MemberAssignmentStatement,
-        ObjectDeclarationStatement, Type,
-    },
-    compiler::compile::{Compiler, CompilerError, Global, Local, ObjectDefinition, SymbolLocation},
+    Value,
+    ast::{LetStatement, ObjectDeclarationStatement, Type},
+    compiler::compile::{Compiler, CompilerError, Global, Local, ObjectDefinition},
     heap,
 };
 
@@ -20,7 +15,6 @@ impl<'a> Compiler<'a> {
         // --- NEW LOGIC: Store the object's structure ---
         let mut fields = Vec::with_capacity(decl.fields.len());
         for field in decl.fields {
-            // We assume type is an Identifier for now, which is correct for your AST
             let Type::Identifier(type_ident) = field.type_annotation;
             fields.push((field.name.name, type_ident.name));
         }

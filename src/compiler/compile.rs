@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::bytecode::{Chunk, Opcode, Value};
 use crate::heap::Heap;
-use crate::{CLI, PlRwLock, ast, bytecode};
+use crate::{CLI, PlRwLock, bytecode};
 use crate::{DebugLvl, ast::*, heap};
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use rapidhash::fast::{HashMapExt, RapidHashMap as HashMap};

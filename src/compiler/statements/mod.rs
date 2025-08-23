@@ -20,10 +20,8 @@ impl<'a> Compiler<'a> {
 
         self.last_span = statement.span();
         match statement {
-            Statement::Function(func) => {
-                // Compile the function body and create a function object.
-                self.compile_function_statement(func)?;
-            }
+            // compile the function body and create a function object.
+            Statement::Function(func) => self.compile_function_statement(func)?,
             Statement::Block(block_stmt) => {
                 self.begin_scope();
                 let span = block_stmt.span;
