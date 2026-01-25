@@ -1,4 +1,5 @@
-/// paper pesudocode
+// paper pesudocode
+
 fn main():
   regex = rgx!("...");
   for (i, item) in core::fs::readir().enum() :
