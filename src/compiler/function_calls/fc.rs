@@ -18,22 +18,17 @@ impl<'a> Compiler<'a> {
 
         // --- START NEW LOGIC: Check for Enum Construction ---
         if let Expression::Path(path) = &*fce.callee {
-            // TODO: BAD PERFORMANCE: clones the hashamp 
-            // that means each function call will need to clone every enum definition in the
-            // compilers scope. 
-            let enum_definitions: HashMap<String, Arc<EnumDefinition>> =
-                self.enum_definitions.clone();
-            let Some(enum_def) = enum_definitions.get(&path.base.name) else {
-                panic!("could not get base name unimplemented");
-            };
+            // 1. Look up the tag and copy it as a value, immediately dropping the borrow on `self`
+            let tag_opt = self
+                .enum_definitions
+                .get(&path.base.name)
+                .and_then(|def| def.variants.get(&path.member.name).copied());
 
-            if let Some(tag) = enum_def.variants.get(&path.member.name) {
+            // 2. Now `self` is completely free to be mutated!
+            if let Some(tag) = tag_opt {
                 // This is a valid enum constructor call, e.g., `color::white(...)`
 
-                // For now, we'll assume variants take 0 or 1 arguments.
-                // A more robust implementation would check this against the enum definition.
                 if fce.arguments.len() != 1 {
-                    // You could create a more specific error for this later.
                     return Err(CompilerError::InvalidArgumentCount {
                         name: format!("{}::{}", path.base.name, path.member.name),
                         expected: 1,
@@ -43,16 +38,18 @@ impl<'a> Compiler<'a> {
                     });
                 }
 
-                // 1. Compile the argument first. This places the payload on the stack.
+                // Compile the argument first. This places the payload on the stack.
                 self.compile_expression(fce.arguments[0].clone())?;
 
-                // 2. Emit the opcode to build the enum.
+                // Emit the opcode to build the enum.
                 self.chunk.write_byte(Opcode::BuildEnum as u8, span);
-                self.chunk.write_byte(*tag, span); // Write the variant's tag.
+                self.chunk.write_byte(tag, span); // Write the copied variant's tag.
 
-                // 3. We're done; bypass all other function call logic.
+                // We're done; bypass all other function call logic.
                 return Ok(());
             }
+            // If it is a Path but NOT an enum (like math::abs), we DO NOT panic.
+            // We just fall through to the regular function call logic below!
         }
         // --- END NEW LOGIC ---
 

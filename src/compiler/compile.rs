@@ -214,11 +214,14 @@ impl<'a> Compiler<'a> {
         builtins.insert("typeof".to_string(), BuiltinFunction::TypeOf);
 
         // e// println! ("Compiler::new called. Initializing builtins: {builtins:?}");
+        let mut initial_globals = HashMap::default();
+        initial_globals.insert("math::abs".to_string(), Global::Variable { mutable: false });
+        initial_globals.insert("math::max".to_string(), Global::Variable { mutable: false });
 
         Self {
             chunk: Chunk::new(),
             break_points: vec![],
-            globals: Arc::new(PlRwLock::new(HashMap::default())),
+            globals: Arc::new(PlRwLock::new(initial_globals)),
             heap,
             locals: Vec::new(),
             scope_depth: 0,
@@ -849,6 +852,15 @@ impl<'a> Compiler<'a> {
         &mut self,
         decl: EnumDeclarationStatement,
     ) -> miette::Result<(), CompilerError> {
+        let reserved_namespaces = ["math", "fs", "core"];
+        if reserved_namespaces.contains(&decl.name.name.as_str()) {
+            return Err(CompilerError::VariableAlreadyDeclared {
+                name: format!("'{}' is a reserved module name", decl.name.name),
+                span: decl.name.span,
+                src: self.named_source.clone(),
+            });
+        }
+
         let mut variants = HashMap::with_capacity(decl.variants.len());
         for (i, variant) in decl.variants.iter().enumerate() {
             // --- FIX: Clone the name to give ownership to the HashMap ---
@@ -1178,9 +1190,11 @@ impl<'a> Compiler<'a> {
                 );
             }
             Expression::Path(path_expr) => {
-                // 1. Check if the base of the path (e.g., `icecream`) is a known enum definition.
+                // 1. Check if the base of the path
+                // (e.g., `icecream`) is a known enum definition.
                 if let Some(enum_def) = self.enum_definitions.get(&path_expr.base.name).cloned() {
-                    // 2. If it is, find the specific variant's tag (e.g., `vanilla` -> `0`).
+                    // 2. If it is, find the specific variant's tag
+                    // (e.g., `vanilla` -> `0`).
                     if let Some(tag) = enum_def.variants.get(&path_expr.member.name) {
                         // 3. Variants without payloads use `null` as their payload.
                         // We push this value onto the stack first.
@@ -1198,9 +1212,21 @@ impl<'a> Compiler<'a> {
                     }
                 }
 
-                // If the path was not a valid enum variant, it might be a first-class function
-                // or another feature in the future. For now, we'll keep a more specific panic.
-                todo!("Path expressions for non-enum types are not yet implemented");
+                // If it's not an enum,
+                // treat it as a namespaced module function (e.g., `math::abs`)
+                let mangled_name = format!("{}::{}", path_expr.base.name, path_expr.member.name);
+
+                // Look up the namespaced global
+                let (location, _) = self.resolve_symbol(&mangled_name).ok_or_else(|| {
+                    CompilerError::UndefinedVariable {
+                        name: mangled_name.clone(),
+                        span: path_expr.span,
+                        src: self.named_source.clone(),
+                    }
+                })?;
+                // Emit the opcode to get that function and push it to the stack
+                self.emit_get_op_for_location(location, &mangled_name, path_expr.span);
+                return Ok(());
             }
             Expression::Identifier(id) => {
                 let (location, _) = self.resolve_symbol(&id.name).ok_or_else(|| {

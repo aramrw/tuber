@@ -1,11 +1,7 @@
-// main.pax
-
-enum color:
-   red,
-   white(string),
+let GLOBAL = "heap allocated string";
 
 fn main():
-   let chars = [color::white("#fff")];
-   log(chars);
-
-
+	let pos = math::abs(-5);
+	log(pos);
+	let max = math::max(20, 10);
+	log(max);

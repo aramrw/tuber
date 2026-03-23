@@ -336,23 +336,29 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_unary_expression(&mut self) -> miette::Result<Expression, ParserError> {
-        if self
-            .peek()
-            .map_or(false, |(t, _)| *t == LanguageToken::Bang)
-        {
-            // We've confirmed the token is '!', so it's safe to unwrap.
-            let (_, op_span) = self.advance().unwrap();
-            let op_span = *op_span; // Copy the span value to drop the borrow.
+        // Peek at the token to see if it's a unary operator
+        if let Some((token, _)) = self.peek() {
+            let operator = match token {
+                LanguageToken::Bang => Some(ast::UnaryOperator::Not),
+                LanguageToken::Minus => Some(ast::UnaryOperator::Negate),
+                _ => None,
+            };
 
-            // Recursively call to handle multiple `!`'s, e.g., `!!variable`
-            let right = self.parse_unary_expression()?;
-            let span = combine_spans(op_span, right.span());
+            // If we found a valid unary operator (! or -)
+            if let Some(op) = operator {
+                let (_, op_span) = self.advance().unwrap(); // Consume the operator
+                let op_span = op_span.clone();
 
-            return Ok(Expression::Unary(ast::UnaryExpression {
-                operator: ast::UnaryOperator::Not,
-                right: Box::new(right),
-                span,
-            }));
+                // Recursively call to handle multiple operators (e.g., !!true or --5)
+                let right = self.parse_unary_expression()?;
+                let span = combine_spans(op_span, right.span());
+
+                return Ok(Expression::Unary(ast::UnaryExpression {
+                    operator: op,
+                    right: Box::new(right),
+                    span,
+                }));
+            }
         }
 
         // If there's no unary operator, move on to higher-precedence expressions

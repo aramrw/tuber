@@ -1,6 +1,9 @@
 use rapidhash::fast::RapidHashMap as HashMap;
 
-use crate::{bytecode::{EnumInstance, Function}, Value};
+use crate::{
+    Value,
+    bytecode::{EnumInstance, Function},
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumDefinition {
@@ -16,7 +19,8 @@ pub enum Object {
     Vector(Vec<crate::bytecode::Value>),
     Class(ObjectClass),
     Instance(ObjectInstance),
-    EnumDef(EnumDefinition), 
+    EnumDef(EnumDefinition),
+    NativeFunction(fn(Vec<crate::bytecode::Value>) -> crate::bytecode::Value),
 }
 
 #[derive(Debug, Clone, PartialEq)]

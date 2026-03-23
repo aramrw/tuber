@@ -95,6 +95,7 @@ impl<'a> VM<'a> {
             Value::Object(idx) => match &self.heap.objects[*idx] {
                 Object::String(s) => s.clone(),
                 Object::Function(f) => format!("<fn {}>", f.name),
+                Object::NativeFunction(_) => "<native fn>".to_string(),
                 Object::Enum(instance) => {
                     format!(
                         "enum(tag: {}, payload: {})",
@@ -141,13 +142,37 @@ impl<'a> VM<'a> {
 
         let mut frames = Vec::with_capacity(64);
         frames.push(main_frame);
-
-        Self {
+        let mut vm = Self {
             frames,
             stack,
             globals: HashMap::default(),
             heap: vm_heap,
-        }
+        };
+
+        let abs_obj = Object::NativeFunction(|args| {
+            // We expect exactly 1 argument, and it must be a Float
+            if let Some(Value::Float(n)) = args.first() {
+                Value::Float(n.abs()) // DO THE RUST MATH
+            } else {
+                Value::Null // Fallback if they pass a string or object
+            }
+        });
+        let max_obj = Object::NativeFunction(|args| {
+            // The `..` at the end tells Rust to ignore any extra arguments
+            // if the user accidentally passed 3 or more.
+            if let [Value::Float(a), Value::Float(b), ..] = args.as_slice() {
+                Value::Float(a.max(*b)) // f64::max is built into Rust
+            } else {
+                Value::Null // Fallback if missing args or wrong types
+            }
+        });
+        let max_idx = vm.heap.add_object(max_obj); // (Note: fixed abs_obj typo here)
+        vm.globals
+            .insert("math::max".to_string(), Value::Object(max_idx));
+        let abs_idx = vm.heap.add_object(abs_obj);
+        vm.globals
+            .insert("math::abs".to_string(), Value::Object(abs_idx));
+        vm
     }
 
     fn error(&self, kind: RuntimeError) -> RuntimeError {
@@ -267,36 +292,56 @@ impl<'a> VM<'a> {
                         }));
                     };
                     let callee_obj = self.heap.objects[idx].clone();
-                    let Object::Function(function) = callee_obj else {
-                        let (src, span) = self.get_context();
-                        return Err(self.error(RuntimeError::TypeError {
-                            message: "Can only call functions.".into(),
-                            src,
-                            span,
-                            label: "Expected a function here".to_string(),
-                        }));
-                    };
+                    match callee_obj {
+                        Object::Function(function) => {
+                            if function.arity != arg_count {
+                                let (src, span) = self.get_context();
+                                return Err(self.error(RuntimeError::GeneralError {
+                                    message: format!(
+                                        "Expected {} arguments, but got {}",
+                                        function.arity, arg_count
+                                    ),
+                                    src,
+                                    span,
+                                }));
+                            }
 
-                    if function.arity != arg_count {
-                        let (src, span) = self.get_context();
-                        return Err(self.error(RuntimeError::GeneralError {
-                            message: format!(
-                                "Expected {} arguments, but got {}",
-                                function.arity, arg_count
-                            ),
-                            src,
-                            span,
-                        }));
+                            let new_frame = CallFrame {
+                                function,
+                                ip: 0,
+                                stack_start: callee_pos + 1,
+                            };
+                            self.frames.push(new_frame);
+                        }
+                        // --- START FFI HIJACK ---
+                        Object::NativeFunction(rust_func) => {
+                            // 1. Gather the arguments off the stack into a Rust Vec
+                            let mut args = Vec::with_capacity(arg_count);
+                            for _ in 0..arg_count {
+                                args.push(self.stack.pop().unwrap());
+                            }
+                            args.reverse(); // Ensure left-to-right order
+
+                            // 2. Pop the function pointer itself off the stack
+                            self.stack.pop();
+
+                            // 3. Execute the native Rust function
+                            let result = rust_func(args);
+
+                            // 4. Push the result back onto the paxlang stack
+                            self.stack.push(result);
+                        }
+                        // --- END FFI HIJACK ---
+                        _ => {
+                            let (src, span) = self.get_context();
+                            return Err(self.error(RuntimeError::TypeError {
+                                message: "Can only call functions.".into(),
+                                src,
+                                span,
+                                label: "Expected a function here".to_string(),
+                            }));
+                        }
                     }
-
-                    let new_frame = CallFrame {
-                        function,
-                        ip: 0,
-                        // The frame starts *after* the function object,
-                        // where the first argument is.
-                        stack_start: callee_pos + 1,
-                    };
-                    self.frames.push(new_frame);
                 }
                 Opcode::NewInstance => {
                     let class_val = self.stack.pop().unwrap(); // Should be safe if compiler is correct
