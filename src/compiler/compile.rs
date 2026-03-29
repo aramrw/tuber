@@ -217,6 +217,9 @@ impl<'a> Compiler<'a> {
         let mut initial_globals = HashMap::default();
         initial_globals.insert("math::abs".to_string(), Global::Variable { mutable: false });
         initial_globals.insert("math::max".to_string(), Global::Variable { mutable: false });
+        initial_globals.insert("rand::random".to_string(), Global::Variable { mutable: false });
+        initial_globals.insert("core::clear_screen".to_string(), Global::Variable { mutable: false });
+        initial_globals.insert("core::sleep".to_string(), Global::Variable { mutable: false });
 
         Self {
             chunk: Chunk::new(),
@@ -852,7 +855,7 @@ impl<'a> Compiler<'a> {
         &mut self,
         decl: EnumDeclarationStatement,
     ) -> miette::Result<(), CompilerError> {
-        let reserved_namespaces = ["math", "fs", "core"];
+        let reserved_namespaces = ["math", "fs", "core", "rand"];
         if reserved_namespaces.contains(&decl.name.name.as_str()) {
             return Err(CompilerError::VariableAlreadyDeclared {
                 name: format!("'{}' is a reserved module name", decl.name.name),

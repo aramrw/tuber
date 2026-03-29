@@ -19,7 +19,7 @@ mod vm;
 pub use crate::bytecode::{Chunk, Opcode, Value};
 pub use crate::compiler::compile::Compiler;
 use crate::parser::LanguageToken;
-pub use crate::vm::VM;
+pub use crate::vm::vm::VM;
 
 pub use crate::ast::Program;
 pub use crate::parser::{Parser, ParserError};

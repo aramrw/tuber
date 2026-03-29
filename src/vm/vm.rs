@@ -166,6 +166,33 @@ impl<'a> VM<'a> {
                 Value::Null // Fallback if missing args or wrong types
             }
         });
+
+        // 1. math::rand (Returns a random float between 0.0 and 1.0)
+        let rand_obj = Object::NativeFunction(|_args| Value::Float(rand::random::<f64>()));
+        let rand_idx = vm.heap.add_object(rand_obj);
+        vm.globals
+            .insert("rand::random".to_string(), Value::Object(rand_idx));
+
+        // 2. core::clear_screen (Uses ANSI terminal codes to wipe the screen)
+        let clear_obj = Object::NativeFunction(|_args| {
+            print!("\x1B[2J\x1B[1;1H");
+            Value::Null
+        });
+        let clear_idx = vm.heap.add_object(clear_obj);
+        vm.globals
+            .insert("core::clear_screen".to_string(), Value::Object(clear_idx));
+
+        // 3. core::sleep (Pauses the VM thread for X milliseconds)
+        let sleep_obj = Object::NativeFunction(|args| {
+            if let [Value::Float(ms), ..] = args.as_slice() {
+                std::thread::sleep(std::time::Duration::from_millis(*ms as u64));
+            }
+            Value::Null
+        });
+        let sleep_idx = vm.heap.add_object(sleep_obj);
+        vm.globals
+            .insert("core::sleep".to_string(), Value::Object(sleep_idx));
+
         let max_idx = vm.heap.add_object(max_obj); // (Note: fixed abs_obj typo here)
         vm.globals
             .insert("math::max".to_string(), Value::Object(max_idx));
